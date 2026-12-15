@@ -6,6 +6,8 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Runtime.CompilerServices;
+using System.Threading;
 using GitExtension.Models;
 
 namespace GitExtension.Services;
@@ -15,14 +17,16 @@ namespace GitExtension.Services;
 /// </summary>
 internal static class GitSubmodules
 {
-    // Deeper than real repositories nest, and an end for a link that leads back up
+    // More than real repositories have. A repository listing itself over and over could
+    // otherwise keep the scan busy forever.
     private const int MaxNesting = 5;
+    private const int MaxSubmodules = 5000;
 
     /// <summary>
     /// The repository's submodules in the order .gitmodules lists them, including those not
     /// checked out. Checked-out ones have their own submodules filled in.
     /// </summary>
-    public static List<GitRepoInfo> Read(GitRepoInfo parent) => Read(parent, 1);
+    public static List<GitRepoInfo> Read(GitRepoInfo parent) => Read(parent, 1, new StrongBox<int>(MaxSubmodules));
 
     /// <summary>The repositories and every submodule in them, at any level.</summary>
     public static IEnumerable<GitRepoInfo> Flatten(IEnumerable<GitRepoInfo> repos) =>
@@ -38,7 +42,7 @@ internal static class GitSubmodules
     private static (string, DateTimeOffset?, RemotePage?, bool) Shown(GitRepoInfo repo) =>
         (repo.FullPath, repo.LastGitActivity, repo.Remote, repo.IsCheckedOut);
 
-    private static List<GitRepoInfo> Read(GitRepoInfo parent, int nesting)
+    private static List<GitRepoInfo> Read(GitRepoInfo parent, int nesting, StrongBox<int> remaining)
     {
         string config;
         try
@@ -56,23 +60,26 @@ internal static class GitSubmodules
             return [];
         }
 
-        // In parallel, since each takes several reads and a WSL repository's go over a network share
-        return GitRemotes.Entries(config, "submodule")
+        // As in git, the last value wins
+        var entries = GitRemotes.Entries(config, "submodule")
             .GroupBy(e => e.Name)
-            .AsParallel()
-            .AsOrdered()
-            .WithDegreeOfParallelism(8)
-            .Select(entry => ReadSubmodule(parent, entry, nesting))
-            .OfType<GitRepoInfo>()
-            .ToList();
+            .Select(g => (
+                Path: g.LastOrDefault(e => e.Key == "path").Value?.TrimEnd('/'),
+                Url: g.LastOrDefault(e => e.Key == "url").Value))
+            .Where(e => e.Path is not null && IsInsideRepo(e.Path))
+            .DistinctBy(e => e.Path);
+
+        // In parallel, since each takes several reads and a WSL repository's go over a network
+        // share. Only at the top: levels waiting on each other's threads can stall.
+        var submodules = nesting == 1
+            ? entries.AsParallel().AsOrdered().WithDegreeOfParallelism(8).Select(e => ReadSubmodule(parent, e.Path!, e.Url, nesting, remaining))
+            : entries.Select(e => ReadSubmodule(parent, e.Path!, e.Url, nesting, remaining));
+        return [.. submodules.OfType<GitRepoInfo>()];
     }
 
-    private static GitRepoInfo? ReadSubmodule(GitRepoInfo parent, IEnumerable<(string Name, string Key, string Value)> entry, int nesting)
+    private static GitRepoInfo? ReadSubmodule(GitRepoInfo parent, string path, string? url, int nesting, StrongBox<int> remaining)
     {
-        // As in git, the last value wins
-        var path = entry.LastOrDefault(e => e.Key == "path").Value?.TrimEnd('/');
-        var url = entry.LastOrDefault(e => e.Key == "url").Value;
-        if (path is null || !IsInsideRepo(path))
+        if (Interlocked.Decrement(ref remaining.Value) < 0)
         {
             return null;
         }
@@ -90,17 +97,19 @@ internal static class GitSubmodules
             LastGitActivity = activity,
             Remote = remote ?? (url is null ? null : GitRemotes.SubmodulePage(url, parent.Remote)),
         };
-        if (checkedOut && nesting < MaxNesting)
+        // Git never makes a submodule a link, and one could lead back up
+        if (checkedOut && nesting < MaxNesting && new DirectoryInfo(fullPath).LinkTarget is null)
         {
-            submodule.Submodules = Read(submodule, nesting + 1);
+            submodule.Submodules = Read(submodule, nesting + 1, remaining);
         }
 
         return submodule;
     }
 
-    // .gitmodules comes with the repository, so its paths can't be trusted to stay in it
+    // .gitmodules comes with the repository, so its paths can't be trusted to stay in it. Windows
+    // ignores dots and spaces at the end of a name, so one of only those is no name at all.
     private static bool IsInsideRepo(string path) =>
         path.IndexOfAny(Path.GetInvalidPathChars()) < 0 &&
         path.IndexOfAny([':', '\\']) < 0 &&
-        path.Split('/').All(part => part.Length > 0 && part is not ("." or ".."));
+        path.Split('/').All(part => part.TrimEnd('.', ' ').Length > 0);
 }

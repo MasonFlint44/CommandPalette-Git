@@ -2,6 +2,8 @@
 // The Microsoft Corporation licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for more information.
 
+using System;
+using System.Linq;
 using GitExtension.Models;
 using GitExtension.Services;
 using Microsoft.CommandPalette.Extensions;
@@ -31,7 +33,7 @@ internal sealed partial class OpenInVSCodeCommand : InvokableCommand
     {
         _history?.RecordOpen(_repo);
 
-        // No working directory for WSL: code is a .cmd and cmd.exe rejects UNC working directories.
+        // No working directory for WSL: code can be a .cmd, and cmd.exe rejects UNC working directories.
         _launcher.Shell("code", Arguments(_repo), _repo.IsWsl ? null : _repo.FullPath);
 
         return CommandResult.Dismiss();
@@ -40,15 +42,18 @@ internal sealed partial class OpenInVSCodeCommand : InvokableCommand
     /// <summary>The arguments code opens the repository with.</summary>
     internal static string Arguments(GitRepoInfo repo)
     {
-        if (repo.IsWsl)
-        {
-            // Open through the WSL remote so VS Code runs its server inside the distro.
-            // The trailing slash says it's a folder: VS Code doesn't check remote paths, and takes
-            // one with a dot in its name (my.repo) for a file, which opens a window without it.
-            var folder = $"{repo.LinuxPath!.TrimEnd('/')}/";
-            return $"--remote \"wsl+{repo.Distro}\" \"{folder}\"";
-        }
+        // Open through the WSL remote so VS Code runs its server inside the distro.
+        // A URI rather than --remote and the path: VS Code doesn't check remote paths, and takes
+        // one with a dot in its name (my.repo) for a file, which opens a window without it. (A
+        // trailing slash avoids that too, but then VS Code sees a different folder, without the
+        // window and saved state the repository already has.)
+        // The = matters: Chromium can drop an argument that is only a URL.
+        return repo.IsWsl ? $"--folder-uri=\"{FolderUri(repo)}\"" : $"\"{repo.FullPath}\"";
+    }
 
-        return $"\"{repo.FullPath}\"";
+    private static string FolderUri(GitRepoInfo repo)
+    {
+        var path = string.Join('/', repo.LinuxPath!.TrimEnd('/').Split('/').Select(Uri.EscapeDataString));
+        return $"vscode-remote://wsl+{repo.Distro}{(path.Length == 0 ? "/" : path)}";
     }
 }

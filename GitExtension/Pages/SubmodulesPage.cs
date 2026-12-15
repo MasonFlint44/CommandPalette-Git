@@ -24,6 +24,7 @@ internal sealed partial class SubmodulesPage : DynamicListPage
     private readonly RepoHistory _history;
     private readonly Func<GitRepoInfo, IListItem> _buildItem;
     private IReadOnlyList<GitRepoInfo> _submodules;
+    private readonly RefreshThrottle _throttle = new();
     private int _isReading;
 
     public SubmodulesPage(GitRepoInfo repo, RepoHistory history, Func<GitRepoInfo, IListItem> buildItem)
@@ -37,14 +38,25 @@ internal sealed partial class SubmodulesPage : DynamicListPage
         Name = "Browse submodules";
         Title = repo.Name;
         PlaceholderText = $"Search submodules of {repo.Name}...";
+        EmptyContent = new CommandItem(new NoOpCommand()) { Title = "No matching submodules", Icon = Icon };
     }
 
-    public override void UpdateSearchText(string oldSearch, string newSearch) => RaiseItemsChanged();
+    public override void UpdateSearchText(string oldSearch, string newSearch)
+    {
+        _throttle.SearchChanged();
+        RaiseItemsChanged();
+    }
+
+    /// <summary>Rebuilds the list's items, for when the settings they were built with change.</summary>
+    public void RebuildItems() => RaiseItemsChanged();
 
     public override IListItem[] GetItems()
     {
         // One may have been checked out since the repository was scanned
-        _ = RefreshInBackground();
+        if (_throttle.ShouldRefresh())
+        {
+            _ = RefreshInBackground();
+        }
 
         var submodules = string.IsNullOrWhiteSpace(SearchText)
             ? _submodules

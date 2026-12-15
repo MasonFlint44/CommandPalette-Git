@@ -148,7 +148,7 @@ internal static partial class GitRemotes
             return WebPage(url);
         }
 
-        return parent is not null && Uri.TryCreate(new Uri(parent.Url + "/"), url, out var resolved)
+        return Uri.TryCreate($"{parent?.Url}/", UriKind.Absolute, out var repo) && Uri.TryCreate(repo, url, out var resolved)
             ? WebPage(resolved.AbsoluteUri)
             : null;
     }

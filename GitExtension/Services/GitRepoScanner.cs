@@ -54,7 +54,7 @@ public static class GitRepoScanner
         // Expand environment variables like %USERPROFILE%
         path = Environment.ExpandEnvironmentVariables(path);
 
-        return Path.GetFullPath(path);
+        return Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
     }
 
     /// <summary>What a repository's .git (a folder, or a file in a worktree or submodule) says about it.</summary>

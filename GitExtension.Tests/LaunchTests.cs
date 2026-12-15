@@ -45,11 +45,12 @@ public sealed class LaunchTests : IDisposable
     // windows can be found by title
     private string RepoName => $"gitext.test repo {_id}";
 
-    private GitRepoInfo MakeWslRepo()
+    private GitRepoInfo MakeWslRepo(string? name = null)
     {
-        var linuxPath = $"{_linuxRoot}/{RepoName}";
+        name ??= RepoName;
+        var linuxPath = $"{_linuxRoot}/{name}";
         Wsl($"mkdir -p \"$1/.git\"", linuxPath);
-        return new GitRepoInfo(RepoName, $@"\\wsl.localhost\{Distro}{linuxPath.Replace('/', '\\')}");
+        return new GitRepoInfo(name, $@"\\wsl.localhost\{Distro}{linuxPath.Replace('/', '\\')}");
     }
 
     private GitRepoInfo MakeWindowsRepo()
@@ -130,6 +131,26 @@ public sealed class LaunchTests : IDisposable
     }
 
     [Fact(Skip = Skip, SkipUnless = nameof(Enabled))]
+    public void VS_Code_goes_to_the_window_a_WSL_repo_is_already_open_in()
+    {
+        var repo = MakeWslRepo($"gitext-test-repo-{_id}");
+        bool IsRepoWindow(string title) => title.Contains(repo.Name, StringComparison.Ordinal);
+
+        // As VS Code's own command line opens it
+        Launcher.Default.Shell("code", $"--remote \"wsl+{Distro}\" \"{repo.LinuxPath}\"");
+        WaitForWindow(IsRepoWindow, TimeSpan.FromSeconds(90));
+
+        new OpenInVSCodeCommand(repo).Invoke();
+
+        List<IntPtr> windows = [];
+        var openedAnother = WaitUntil(
+            () => (windows = [.. TopLevelWindows(null).Where(w => IsRepoWindow(WindowTitle(w)))]).Count > 1,
+            TimeSpan.FromSeconds(20));
+        _windowsToClose.AddRange(windows);
+        Assert.False(openedAnother, "Opened a second window");
+    }
+
+    [Fact(Skip = Skip, SkipUnless = nameof(Enabled))]
     public void VS_Code_opens_a_Windows_repo()
     {
         new OpenInVSCodeCommand(MakeWindowsRepo()).Invoke();
@@ -137,6 +158,89 @@ public sealed class LaunchTests : IDisposable
         var title = WaitForWindow(title => title.Contains(RepoName, StringComparison.Ordinal), TimeSpan.FromSeconds(60));
 
         Assert.DoesNotContain("[WSL", title, StringComparison.Ordinal);
+    }
+
+    [Fact(Skip = Skip, SkipUnless = nameof(Enabled))]
+    public void Checking_out_a_WSL_submodule_opens_it_and_closes_the_terminal()
+    {
+        var submodule = MakeMissingSubmodule();
+        var before = TopLevelWindows(TerminalWindowClass);
+
+        new CheckOutSubmoduleCommand(submodule, GitRepoSettingsManager.OpenVSCodeAction, _settings, new NewWindowLauncher()).Invoke();
+
+        var title = WaitForWindow(
+            title => title.Contains(submodule.Name, StringComparison.Ordinal) && title.Contains("[WSL", StringComparison.Ordinal),
+            TimeSpan.FromSeconds(90));
+        Assert.Contains($"[WSL: {Distro}]", title, StringComparison.Ordinal);
+        Assert.True(File.Exists(Path.Combine(submodule.FullPath, "readme")));
+        AssertTerminalCloses(before);
+    }
+
+    [Fact(Skip = Skip, SkipUnless = nameof(Enabled))]
+    public void Checking_out_a_WSL_submodule_opens_its_folder_and_closes_the_terminal()
+    {
+        var submodule = MakeMissingSubmodule();
+        var before = TopLevelWindows(TerminalWindowClass);
+
+        new CheckOutSubmoduleCommand(submodule, GitRepoSettingsManager.OpenFolderAction, _settings, new NewWindowLauncher()).Invoke();
+
+        Assert.True(WaitForExplorerAt(submodule.FullPath), $"No Explorer window at {submodule.FullPath}");
+        Assert.True(File.Exists(Path.Combine(submodule.FullPath, "readme")));
+        AssertTerminalCloses(before);
+    }
+
+    private void AssertTerminalCloses(List<IntPtr> before)
+    {
+        List<IntPtr> terminals = [];
+        var closed = WaitUntil(() => (terminals = [.. TopLevelWindows(TerminalWindowClass).Except(before)]).Count == 0, LaunchTimeout);
+        _windowsToClose.AddRange(terminals);
+        Assert.True(closed, "The terminal stayed open");
+    }
+
+    [Theory(Skip = Skip, SkipUnless = nameof(Enabled))]
+    [InlineData("not in git")]
+    [InlineData("a file")]
+    public void The_terminal_stays_open_when_nothing_is_checked_out(string path)
+    {
+        var submodule = MakeMissingSubmodule();
+        var notSubmodule = new GitRepoInfo(path, Path.Combine(submodule.Parent!.FullPath, path)) { Parent = submodule.Parent, SubmodulePath = path, IsCheckedOut = false };
+        var before = TopLevelWindows(TerminalWindowClass);
+
+        new CheckOutSubmoduleCommand(notSubmodule, GitRepoSettingsManager.OpenVSCodeAction, _settings, new NewWindowLauncher()).Invoke();
+
+        List<IntPtr> terminals = [];
+        var opened = WaitUntil(() => (terminals = [.. TopLevelWindows(TerminalWindowClass).Except(before)]).Count > 0, LaunchTimeout);
+        _windowsToClose.AddRange(terminals);
+        Assert.True(opened, "No terminal opened");
+
+        Thread.Sleep(TimeSpan.FromSeconds(8));
+        Assert.NotEmpty(TopLevelWindows(TerminalWindowClass).Except(before));
+    }
+
+    /// <summary>A real repository in the distro with a file, "a file", and a submodule that isn't checked out.</summary>
+    private GitRepoInfo MakeMissingSubmodule()
+    {
+        var name = $"gitext.test sub {_id}";
+        var parent = MakeWslRepo();
+
+        // Git keeps the submodule's own repository after deinit, so checking it out needs no network
+        Wsl(
+            """
+            export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
+            git init -q "$1/../source" && cd "$1/../source" && echo hi > readme && git add . && git commit -qm x &&
+            rm -rf "$1/.git" && git init -q "$1" && cd "$1" && echo hi > "a file" && git add . &&
+            git -c protocol.file.allow=always submodule --quiet add "$1/../source" "in a folder/$2" &&
+            git commit -qm x && git submodule --quiet deinit -f "in a folder/$2"
+            """.ReplaceLineEndings("\n"),
+            parent.LinuxPath!,
+            name);
+
+        return new GitRepoInfo(name, $@"{parent.FullPath}\in a folder\{name}")
+        {
+            Parent = parent,
+            SubmodulePath = $"in a folder/{name}",
+            IsCheckedOut = false,
+        };
     }
 
     [Fact(Skip = Skip, SkipUnless = nameof(Enabled))]

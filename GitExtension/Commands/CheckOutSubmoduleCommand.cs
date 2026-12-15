@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for more information.
 
 using System;
+using System.IO;
 using System.Linq;
 using GitExtension.Models;
 using GitExtension.Services;
@@ -52,16 +53,26 @@ internal sealed partial class CheckOutSubmoduleCommand : InvokableCommand
 
     public override CommandResult Invoke()
     {
+        // The list can be out of date. Checking it out again would take it off the branch it's on.
+        var dotGit = DotGit(_submodule);
+        if (File.Exists(dotGit) || Directory.Exists(dotGit))
+        {
+            return (CommandResult)OpenCommands.Create(_openAction, _submodule, _settingsManager, _launcher).Invoke();
+        }
+
         if (!CanCheckOut(_submodule))
         {
             return CommandResult.ShowToast($"Can't check out {_submodule.Name}: its path has characters the command line can't take");
         }
 
+        // Counts as a use even if git then fails, which the extension doesn't hear about
         _settingsManager.History.RecordOpen(_submodule);
         _launcher.Terminal(Arguments());
 
         return CommandResult.Dismiss();
     }
+
+    private static string DotGit(GitRepoInfo submodule) => Path.Combine(submodule.FullPath, ".git");
 
     private string Arguments()
     {
@@ -72,21 +83,31 @@ internal sealed partial class CheckOutSubmoduleCommand : InvokableCommand
         var open = _openAction switch
         {
             GitRepoSettingsManager.OpenTerminalAction => $"wt.exe -w 0 {OpenInTerminalCommand.Arguments(_submodule, _settingsManager)}",
-            GitRepoSettingsManager.OpenFolderAction => $"explorer.exe \"{_submodule.FullPath}\"",
-            _ => $"code {OpenInVSCodeCommand.Arguments(_submodule)}",
+            // explorer.exe returns 1 even when it works; "cd ." succeeds
+            GitRepoSettingsManager.OpenFolderAction => $"explorer.exe \"{_submodule.FullPath}\" & cd .",
+            // Not the code command: if VS Code isn't running yet, the one it starts holds on to the
+            // tab's console, which keeps the tab open until VS Code closes. start finds code.exe
+            // where the installer registered it, as the normal open command does.
+            _ => $"start code.exe {OpenInVSCodeCommand.Arguments(_submodule)}",
         };
 
         // cmd.exe can't start in a \\wsl.localhost folder, where the default profile may start.
-        // "cd ." succeeds, so only git failing pauses: explorer.exe returns 1 even when it works.
+        // Git succeeds without doing anything if the path isn't really a submodule, and the
+        // repository could have a program there for explorer.exe to run. So check before opening.
+        // --literal-pathspecs: a path of * would otherwise be every submodule.
+        // --checkout: .gitmodules can say update = none, which skips it.
         var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        return $"-d \"{home}\" --title \"{_submodule.Name}\" cmd.exe /d /c " +
-            $"{git} submodule update --init \"{_submodule.SubmodulePath}\" && ( {open} & cd . ) || pause";
+        return $"-d \"{home}\" --title=\"{_submodule.Name}\" cmd.exe /d /c " +
+            $"{git} --literal-pathspecs submodule update --init --checkout -- \"{_submodule.SubmodulePath}\" && " +
+            $"( if exist \"{DotGit(_submodule)}\" ( {open} ) else ( echo Git did not check anything out: this may not be a submodule. & pause ) ) || pause";
     }
 
     // Characters special to cmd.exe or Windows Terminal (which splits its command line at ;).
-    // Terminal only keeps the quotes around arguments with a space, so without one a
-    // parenthesis would reach cmd.exe unquoted.
+    // Terminal only keeps the quotes around arguments with a space, so without one these would
+    // reach cmd.exe unquoted, where they separate words or commands. A \ at the end would escape
+    // the closing quote.
     private static bool IsSafe(string path) =>
         !path.Any(c => char.IsControl(c) || "\"%&|<>^;".Contains(c)) &&
-        (path.Contains(' ') || !path.Any(c => c is '(' or ')'));
+        !path.EndsWith('\\') &&
+        (path.Contains(' ') || !path.Any(c => "(),=".Contains(c)));
 }

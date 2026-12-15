@@ -128,7 +128,7 @@ public class SubmoduleTests : TestEnvironment
         System.IO.Directory.Delete(Path.Combine(_workspace, "loop"));
         System.IO.Directory.CreateSymbolicLink(Path.Combine(_workspace, "loop"), _workspace);
 
-        Assert.Equal(6, GitSubmodules.Flatten(Scan()).Count());
+        Assert.Equal(["workspace", "loop"], GitSubmodules.Flatten(Scan()).Select(r => r.Name));
     }
 
     [Theory]
@@ -138,6 +138,8 @@ public class SubmoduleTests : TestEnvironment
     [InlineData("C:/Windows")]
     [InlineData("a//b")]
     [InlineData(".")]
+    [InlineData("...")]
+    [InlineData(".. /outside")]
     public void Ignores_paths_that_could_leave_the_repo(string path)
     {
         File.WriteAllText(Path.Combine(_workspace, ".gitmodules"), $"[submodule \"x\"]\n\tpath = {path}\n\turl = https://github.com/me/x.git\n");
@@ -180,6 +182,56 @@ public class SubmoduleTests : TestEnvironment
     public void A_relative_url_needs_the_repo_to_have_a_remote()
     {
         Assert.Null(GitRemotes.SubmodulePage("../other.git", null));
+    }
+
+    [Fact]
+    public void Reads_submodules_nested_several_levels_deep()
+    {
+        void Nest(string repo, int levels)
+        {
+            AddSubmodules(repo, "a", "b", "c");
+            foreach (var name in levels > 1 ? (string[])["a", "b", "c"] : [])
+            {
+                Nest(Path.Combine(repo, name), levels - 1);
+            }
+        }
+
+        // As deep as the scan goes: it stalled here when every level read its own in parallel
+        Nest(_workspace, 5);
+
+        var scan = Task.Run(Scan, TestContext.Current.CancellationToken);
+
+        Assert.True(scan.Wait(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken), "The scan stalled");
+        Assert.Equal(1 + 3 + 9 + 27 + 81 + 243, GitSubmodules.Flatten(scan.Result).Count());
+    }
+
+    [Fact]
+    public void Lists_a_path_once()
+    {
+        AddSubmodules(_workspace, "api");
+        File.AppendAllText(Path.Combine(_workspace, ".gitmodules"), "[submodule \"again\"]\n\tpath = api\n\turl = https://github.com/me/again.git\n");
+
+        Assert.Equal(["api"], Submodules().Select(s => s.Name));
+    }
+
+    [Theory]
+    [InlineData("git@a..b:me/r")]
+    [InlineData("git@a%b:me/r")]
+    [InlineData("<host>:me/r")]
+    public void An_odd_remote_doesnt_stop_the_scan(string remote)
+    {
+        File.WriteAllText(Path.Combine(_workspace, @".git\config"), $"[remote \"origin\"]\n\turl = {remote}\n");
+        File.WriteAllText(Path.Combine(_workspace, ".gitmodules"), "[submodule \"x\"]\n\tpath = x\n\turl = ../x.git\n");
+
+        Assert.Equal("x", Assert.Single(Submodules()).Name);
+    }
+
+    [Fact]
+    public void A_scan_path_that_is_a_repo_can_end_in_a_backslash()
+    {
+        var repo = Assert.Single(GitRepoScanner.Scan(_workspace + @"\", 3));
+
+        Assert.Equal(("workspace", _workspace), (repo.Name, repo.FullPath));
     }
 
     // ---- the main list ----
@@ -318,6 +370,7 @@ public class SubmoduleTests : TestEnvironment
 
     [Theory]
     [InlineData(GitRepoSettingsManager.OpenVSCodeAction, "Check out and open in VS Code", "Check out and open in terminal", "Check out and open folder")]
+    [InlineData(GitRepoSettingsManager.OpenTerminalAction, "Check out and open in terminal", "Check out and open in VS Code", "Check out and open folder")]
     [InlineData(GitRepoSettingsManager.OpenFolderAction, "Check out and open folder", "Check out and open in VS Code", "Check out and open in terminal")]
     public void Missing_submodules_are_checked_out_and_opened_like_a_repo(string action, string enter, string ctrlEnter, string inMenu)
     {
@@ -348,6 +401,147 @@ public class SubmoduleTests : TestEnvironment
         Assert.Equal("Open in VS Code", page.GetItems().Single().Command.Name);
     }
 
+    // Command Palette only asks for items again when the page says they changed
+
+    /// <summary>Counts the page's changes from here on; wait for one with <see cref="SpinWait"/>.</summary>
+    private static Func<int> CountChanges(ListPage page)
+    {
+        var changes = 0;
+        page.ItemsChanged += (_, _) => Interlocked.Increment(ref changes);
+        return () => Volatile.Read(ref changes);
+    }
+
+    private static bool Eventually(Func<bool> condition) => SpinWait.SpinUntil(condition, TimeSpan.FromSeconds(10));
+
+    /// <summary>Waits until the page has finished rereading, so that its next change is the test's.</summary>
+    private static void Settle(Func<int> changes)
+    {
+        int before;
+        do
+        {
+            before = changes();
+            Thread.Sleep(300);
+        }
+        while (changes() != before);
+    }
+
+    [Fact]
+    public void Searching_either_page_updates_its_list()
+    {
+        AddSubmodules(_workspace, "api");
+        foreach (DynamicListPage page in (DynamicListPage[])[ScannedPage(), BrowseWorkspace()])
+        {
+            var changes = CountChanges(page);
+            Settle(changes);
+            var before = changes();
+
+            page.SearchText = "x";
+
+            Assert.True(changes() > before, $"{page.GetType().Name} didn't say its items changed");
+        }
+    }
+
+    [Fact]
+    public void Browse_updates_its_list_after_a_checkout()
+    {
+        AddSubmodules(_workspace, "!missing");
+        var page = BrowseWorkspace();
+        var changes = CountChanges(page);
+
+        File.WriteAllText(Path.Combine(_workspace, @"missing\.git"), "gitdir: ../.git/modules/missing\n");
+        page.GetItems();
+
+        Assert.True(Eventually(() => changes() > 0));
+    }
+
+    [Fact]
+    public void The_main_list_updates_after_a_nested_checkout()
+    {
+        AddSubmodules(_workspace, "outer");
+        AddSubmodules(Path.Combine(_workspace, "outer"), "!inner");
+        var page = ScannedPage();
+        var changes = CountChanges(page);
+        Settle(changes);
+        var before = changes();
+
+        File.WriteAllText(Path.Combine(_workspace, @"outer\inner\.git"), "gitdir: ../../.git/modules/inner\n");
+        page.GetItems();
+
+        Assert.True(Eventually(() => changes() > before));
+    }
+
+    [Fact]
+    public void An_open_browse_page_follows_the_default_action()
+    {
+        AddSubmodules(_workspace, "api", "!missing");
+        var repos = ScannedPage();
+        var page = (SubmodulesPage)BrowseItem(repos.GetItems().Single())!.Command!;
+        var changes = CountChanges(page);
+
+        _settings.Settings.Update($$"""{ "gitRepos.defaultAction": "{{GitRepoSettingsManager.OpenFolderAction}}" }""");
+        _settings.UpdateScanPaths(_root);
+
+        Assert.True(changes() > 0);
+        Assert.Equal(["Open folder", "Check out and open folder"], page.GetItems().Select(i => i.Command.Name));
+        GC.KeepAlive(repos);
+    }
+
+    [Fact]
+    public void A_checked_out_submodule_has_the_same_command_and_menu_on_both_pages()
+    {
+        AddSubmodules(_workspace, "quokka");
+        var page = ScannedPage();
+        page.SearchText = "quokka";
+
+        var listed = page.GetItems().Single();
+        var browsed = BrowseWorkspace().GetItems().Single();
+
+        Assert.NotEmpty(browsed.Command.Id);
+        Assert.Equal((listed.Command.Id, listed.Command.Name), (browsed.Command.Id, browsed.Command.Name));
+        Assert.Equal(MenuNames(listed), MenuNames(browsed));
+    }
+
+    [Fact]
+    public void No_matches_says_so()
+    {
+        AddSubmodules(_workspace, "api");
+        foreach (DynamicListPage page in (DynamicListPage[])[ScannedPage(), BrowseWorkspace()])
+        {
+            page.SearchText = "zzzzzz";
+
+            Assert.Empty(page.GetItems());
+            Assert.StartsWith("No matching", page.EmptyContent?.Title, StringComparison.Ordinal);
+        }
+    }
+
+    private sealed class ManualTime : TimeProvider
+    {
+        public TimeSpan Now { get; set; }
+
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+
+        public override long GetTimestamp() => Now.Ticks;
+    }
+
+    [Fact]
+    public void Typing_only_rereads_now_and_then()
+    {
+        var time = new ManualTime();
+        var throttle = new RefreshThrottle(time);
+        Assert.True(throttle.ShouldRefresh());
+        Assert.True(throttle.ShouldRefresh());
+
+        throttle.SearchChanged();
+        Assert.False(throttle.ShouldRefresh());
+
+        // Not a search: the page was opened again
+        Assert.True(throttle.ShouldRefresh());
+
+        time.Now = TimeSpan.FromMinutes(1);
+        throttle.SearchChanged();
+        Assert.True(throttle.ShouldRefresh());
+    }
+
     // ---- checking out ----
 
     private static GitRepoInfo Missing(string parent, string path) =>
@@ -358,13 +552,15 @@ public class SubmoduleTests : TestEnvironment
             IsCheckedOut = false,
         };
 
+    private const string NothingCheckedOut = "echo Git did not check anything out: this may not be a submodule. & pause";
+
     private static string Tab(string title, string command) =>
-        $"wt -d \"{Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)}\" --title \"{title}\" cmd.exe /d /c {command}";
+        $"wt -d \"{Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)}\" --title=\"{title}\" cmd.exe /d /c {command}";
 
     [Theory]
-    [InlineData(GitRepoSettingsManager.OpenVSCodeAction, @"code --remote ""wsl+Ubuntu"" ""/home/me/my ws/a/b.c/""")]
+    [InlineData(GitRepoSettingsManager.OpenVSCodeAction, @"start code.exe --folder-uri=""vscode-remote://wsl+Ubuntu/home/me/my%20ws/a/b.c""")]
     [InlineData(GitRepoSettingsManager.OpenTerminalAction, @"wt.exe -w 0 wsl.exe -d ""Ubuntu"" --cd ""/home/me/my ws/a/b.c""")]
-    [InlineData(GitRepoSettingsManager.OpenFolderAction, @"explorer.exe ""\\wsl.localhost\Ubuntu\home\me\my ws\a\b.c""")]
+    [InlineData(GitRepoSettingsManager.OpenFolderAction, @"explorer.exe ""\\wsl.localhost\Ubuntu\home\me\my ws\a\b.c"" & cd .")]
     public void Checks_out_in_the_distro_then_opens(string action, string open)
     {
         var launcher = new RecordingLauncher();
@@ -372,7 +568,7 @@ public class SubmoduleTests : TestEnvironment
         new CheckOutSubmoduleCommand(Missing(@"\\wsl.localhost\Ubuntu\home\me\my ws", "a/b.c"), action, _settings, launcher).Invoke();
 
         Assert.Equal(
-            Tab("b.c", $@"wsl.exe -d ""Ubuntu"" --cd ""/home/me/my ws"" -e git submodule update --init ""a/b.c"" && ( {open} & cd . ) || pause"),
+            Tab("b.c", $@"wsl.exe -d ""Ubuntu"" --cd ""/home/me/my ws"" -e git --literal-pathspecs submodule update --init --checkout -- ""a/b.c"" && ( if exist ""\\wsl.localhost\Ubuntu\home\me\my ws\a\b.c\.git"" ( {open} ) else ( {NothingCheckedOut} ) ) || pause"),
             Assert.Single(launcher.Launches));
     }
 
@@ -384,8 +580,32 @@ public class SubmoduleTests : TestEnvironment
         new CheckOutSubmoduleCommand(Missing(@"C:\my ws", "a/b"), GitRepoSettingsManager.OpenVSCodeAction, _settings, launcher).Invoke();
 
         Assert.Equal(
-            Tab("b", @"git -C ""C:\my ws"" submodule update --init ""a/b"" && ( code ""C:\my ws\a\b"" & cd . ) || pause"),
+            Tab("b", $@"git -C ""C:\my ws"" --literal-pathspecs submodule update --init --checkout -- ""a/b"" && ( if exist ""C:\my ws\a\b\.git"" ( start code.exe ""C:\my ws\a\b"" ) else ( {NothingCheckedOut} ) ) || pause"),
             Assert.Single(launcher.Launches));
+    }
+
+    [Fact]
+    public void Checking_out_counts_as_a_use()
+    {
+        var submodule = Missing(@"C:\ws", "a/b");
+
+        new CheckOutSubmoduleCommand(submodule, GitRepoSettingsManager.OpenVSCodeAction, _settings, new RecordingLauncher()).Invoke();
+
+        Assert.True(_settings.History.Weight(submodule, DateTimeOffset.UtcNow) > 0);
+    }
+
+    // Checking it out again would take it off its branch
+    [Fact]
+    public void Only_opens_a_submodule_checked_out_since_it_was_listed()
+    {
+        AddSubmodules(_workspace, "!missing");
+        var submodule = Submodules().Single();
+        File.WriteAllText(Path.Combine(_workspace, @"missing\.git"), "gitdir: ../.git/modules/missing\n");
+        var launcher = new RecordingLauncher();
+
+        new CheckOutSubmoduleCommand(submodule, GitRepoSettingsManager.OpenVSCodeAction, _settings, launcher).Invoke();
+
+        Assert.Equal($@"code ""{submodule.FullPath}"" (in {submodule.FullPath})", Assert.Single(launcher.Launches));
     }
 
     // .gitmodules comes with the repository, so its paths must not be able to run commands
@@ -398,6 +618,9 @@ public class SubmoduleTests : TestEnvironment
     [InlineData(@"C:\ws", "a>b")]
     [InlineData(@"C:\ws", "a;calc")]
     [InlineData(@"C:\ws", "a)b")]
+    [InlineData(@"C:\ws", "a,b")]
+    [InlineData(@"C:\ws", "a=b")]
+    [InlineData(@"D:\", "x")]
     [InlineData(@"C:\ws", "a\nb")]
     [InlineData(@"C:\ws", "--reference/x")]
     [InlineData(@"C:\a&b", "x")]
@@ -412,13 +635,13 @@ public class SubmoduleTests : TestEnvironment
     }
 
     [Fact]
-    public void A_submodule_that_cant_be_checked_out_can_still_be_seen()
+    public void A_submodule_that_cant_be_checked_out_says_why()
     {
         AddSubmodules(_workspace, "!a&b");
 
         var item = BrowseWorkspace().GetItems().Single();
 
-        Assert.IsType<NoOpCommand>(item.Command);
-        Assert.Equal(["Open on GitHub"], MenuNames(item));
+        Assert.Equal("Check out and open in VS Code", item.Command.Name);
+        Assert.Equal(CommandResultKind.ShowToast, ((CheckOutSubmoduleCommand)item.Command).Invoke().Kind);
     }
 }
