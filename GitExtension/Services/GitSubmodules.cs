@@ -39,8 +39,8 @@ internal static class GitSubmodules
     public static bool SameRepos(IEnumerable<GitRepoInfo> before, IEnumerable<GitRepoInfo> after) =>
         Flatten(before).Select(Shown).SequenceEqual(Flatten(after).Select(Shown));
 
-    private static (string, DateTimeOffset?, RemotePage?, bool) Shown(GitRepoInfo repo) =>
-        (repo.FullPath, repo.LastGitActivity, repo.Remote, repo.IsCheckedOut);
+    private static (string, DateTimeOffset?, RemotePage?, bool, string?) Shown(GitRepoInfo repo) =>
+        (repo.FullPath, repo.LastGitActivity, repo.Remote, repo.IsCheckedOut, repo.SubmoduleBranch);
 
     private static List<GitRepoInfo> Read(GitRepoInfo parent, int nesting, StrongBox<int> remaining)
     {
@@ -65,19 +65,20 @@ internal static class GitSubmodules
             .GroupBy(e => e.Name)
             .Select(g => (
                 Path: g.LastOrDefault(e => e.Key == "path").Value?.TrimEnd('/'),
-                Url: g.LastOrDefault(e => e.Key == "url").Value))
+                Url: g.LastOrDefault(e => e.Key == "url").Value,
+                Branch: g.LastOrDefault(e => e.Key == "branch").Value))
             .Where(e => e.Path is not null && IsInsideRepo(e.Path))
             .DistinctBy(e => e.Path);
 
         // In parallel, since each takes several reads and a WSL repository's go over a network
         // share. Only at the top: levels waiting on each other's threads can stall.
         var submodules = nesting == 1
-            ? entries.AsParallel().AsOrdered().WithDegreeOfParallelism(8).Select(e => ReadSubmodule(parent, e.Path!, e.Url, nesting, remaining))
-            : entries.Select(e => ReadSubmodule(parent, e.Path!, e.Url, nesting, remaining));
+            ? entries.AsParallel().AsOrdered().WithDegreeOfParallelism(8).Select(e => ReadSubmodule(parent, e.Path!, e.Url, e.Branch, nesting, remaining))
+            : entries.Select(e => ReadSubmodule(parent, e.Path!, e.Url, e.Branch, nesting, remaining));
         return [.. submodules.OfType<GitRepoInfo>()];
     }
 
-    private static GitRepoInfo? ReadSubmodule(GitRepoInfo parent, string path, string? url, int nesting, StrongBox<int> remaining)
+    private static GitRepoInfo? ReadSubmodule(GitRepoInfo parent, string path, string? url, string? branch, int nesting, StrongBox<int> remaining)
     {
         if (Interlocked.Decrement(ref remaining.Value) < 0)
         {
@@ -93,6 +94,7 @@ internal static class GitSubmodules
         {
             Parent = parent,
             SubmodulePath = path,
+            SubmoduleBranch = branch,
             IsCheckedOut = checkedOut,
             LastGitActivity = activity,
             Remote = remote ?? (url is null ? null : GitRemotes.SubmodulePage(url, parent.Remote)),

@@ -56,6 +56,9 @@ public sealed partial class GitRepoInfo
     /// <summary>A submodule's path inside <see cref="Parent"/>, with forward slashes, or null.</summary>
     public string? SubmodulePath { get; init; }
 
+    /// <summary>The branch .gitmodules says a submodule follows, or null for its repository's default.</summary>
+    public string? SubmoduleBranch { get; init; }
+
     /// <summary>The folders a submodule is in inside <see cref="Parent"/>, or empty.</summary>
     public string SubmoduleFolder =>
         SubmodulePath is null ? string.Empty : SubmodulePath[..Math.Max(0, SubmodulePath.LastIndexOf('/'))];

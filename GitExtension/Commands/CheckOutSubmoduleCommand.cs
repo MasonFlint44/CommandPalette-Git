@@ -5,6 +5,7 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Text.RegularExpressions;
 using GitExtension.Models;
 using GitExtension.Services;
 using GitExtension.Settings;
@@ -17,9 +18,20 @@ namespace GitExtension.Commands;
 /// Checks out a submodule, then opens it the way <c>openAction</c> (a Default Action value)
 /// opens a repository. Git runs in a Windows Terminal tab, which shows its progress and lets it
 /// ask for a sign-in. The tab closes once the submodule opens, and stays if git fails.
+/// Git leaves a submodule on a commit rather than a branch, so unless the settings say otherwise
+/// it's then put on its branch, at the latest commit.
 /// </summary>
 internal sealed partial class CheckOutSubmoduleCommand : InvokableCommand
 {
+    // A git alias, since git runs those in a shell of its own on Windows too. $1 is the branch,
+    // or empty for the remote's default one. Local branches from an earlier checkout may still
+    // be there, with commits that were never pushed: --ff-only leaves those as they are.
+    // Without " % or ; which cmd.exe or Windows Terminal would act on.
+    private const string SwitchToBranchScript =
+        "!git fetch origin && (git remote set-head origin --auto || :) && " +
+        "b=${1:-$(git rev-parse --abbrev-ref origin/HEAD | cut -c8-)} && " +
+        "git switch --guess $b && git merge --ff-only origin/$b && :";
+
     private readonly GitRepoInfo _submodule;
     private readonly string _openAction;
     private readonly GitRepoSettingsManager _settingsManager;
@@ -77,9 +89,6 @@ internal sealed partial class CheckOutSubmoduleCommand : InvokableCommand
     private string Arguments()
     {
         var parent = _submodule.Parent!;
-        var git = parent.IsWsl
-            ? $"wsl.exe -d \"{parent.Distro}\" --cd \"{parent.LinuxPath}\" -e git"
-            : $"git -C \"{parent.FullPath}\"";
         var open = _openAction switch
         {
             GitRepoSettingsManager.OpenTerminalAction => $"wt.exe -w 0 {OpenInTerminalCommand.Arguments(_submodule, _settingsManager)}",
@@ -91,6 +100,14 @@ internal sealed partial class CheckOutSubmoduleCommand : InvokableCommand
             _ => $"start code.exe {OpenInVSCodeCommand.Arguments(_submodule)}",
         };
 
+        if (_settingsManager.SwitchSubmodulesToBranch)
+        {
+            // Still opens it if that fails (offline, or a branch that went its own way), then
+            // keeps the tab open to say so
+            open = $"( {GitIn(_submodule)} -c \"alias.to-branch={SwitchToBranchScript}\" to-branch {Branch(_submodule)}|| set GITEXT_STAY=1 ) & " +
+                $"( {open} ) && ( if defined GITEXT_STAY ( echo Could not bring the submodule to the latest commit on its branch. & pause ) )";
+        }
+
         // cmd.exe can't start in a \\wsl.localhost folder, where the default profile may start.
         // Git succeeds without doing anything if the path isn't really a submodule, and the
         // repository could have a program there for explorer.exe to run. So check before opening.
@@ -98,9 +115,22 @@ internal sealed partial class CheckOutSubmoduleCommand : InvokableCommand
         // --checkout: .gitmodules can say update = none, which skips it.
         var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         return $"-d \"{home}\" --title=\"{_submodule.Name}\" cmd.exe /d /c " +
-            $"{git} --literal-pathspecs submodule update --init --checkout -- \"{_submodule.SubmodulePath}\" && " +
+            $"{GitIn(parent)} --literal-pathspecs submodule update --init --checkout -- \"{_submodule.SubmodulePath}\" && " +
             $"( if exist \"{DotGit(_submodule)}\" ( {open} ) else ( echo Git did not check anything out: this may not be a submodule. & pause ) ) || pause";
     }
+
+    private static string GitIn(GitRepoInfo repo) => repo.IsWsl
+        ? $"wsl.exe -d \"{repo.Distro}\" --cd \"{repo.LinuxPath}\" -e git"
+        : $"git -C \"{repo.FullPath}\"";
+
+    // The branch in .gitmodules, as an argument followed by a space. Its . means the branch the
+    // parent is on, which can be anything, so that gets the default too.
+    private static string Branch(GitRepoInfo submodule) =>
+        submodule.SubmoduleBranch is { } branch && BranchRegex().IsMatch(branch) ? $"{branch} " : string.Empty;
+
+    // Like paths, branches come with the repository: only plain names go on the command line
+    [GeneratedRegex(@"^[\w][\w./-]*\z", RegexOptions.ECMAScript)]
+    private static partial Regex BranchRegex();
 
     // Characters special to cmd.exe or Windows Terminal (which splits its command line at ;).
     // Terminal only keeps the quotes around arguments with a space, so without one these would

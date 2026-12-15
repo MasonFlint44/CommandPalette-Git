@@ -544,11 +544,15 @@ public class SubmoduleTests : TestEnvironment
 
     // ---- checking out ----
 
-    private static GitRepoInfo Missing(string parent, string path) =>
+    private void StayOnCommit() =>
+        _settings.Settings.Update($$"""{ "gitRepos.submoduleCheckout": "{{GitRepoSettingsManager.StayOnCommit}}" }""");
+
+    private static GitRepoInfo Missing(string parent, string path, string? branch = null) =>
         new(path.Split('/')[^1], $@"{parent}\{path.Replace('/', '\\')}")
         {
             Parent = new GitRepoInfo("parent", parent),
             SubmodulePath = path,
+            SubmoduleBranch = branch,
             IsCheckedOut = false,
         };
 
@@ -563,6 +567,7 @@ public class SubmoduleTests : TestEnvironment
     [InlineData(GitRepoSettingsManager.OpenFolderAction, @"explorer.exe ""\\wsl.localhost\Ubuntu\home\me\my ws\a\b.c"" & cd .")]
     public void Checks_out_in_the_distro_then_opens(string action, string open)
     {
+        StayOnCommit();
         var launcher = new RecordingLauncher();
 
         new CheckOutSubmoduleCommand(Missing(@"\\wsl.localhost\Ubuntu\home\me\my ws", "a/b.c"), action, _settings, launcher).Invoke();
@@ -575,6 +580,7 @@ public class SubmoduleTests : TestEnvironment
     [Fact]
     public void Checks_out_on_Windows_then_opens()
     {
+        StayOnCommit();
         var launcher = new RecordingLauncher();
 
         new CheckOutSubmoduleCommand(Missing(@"C:\my ws", "a/b"), GitRepoSettingsManager.OpenVSCodeAction, _settings, launcher).Invoke();
@@ -582,6 +588,58 @@ public class SubmoduleTests : TestEnvironment
         Assert.Equal(
             Tab("b", $@"git -C ""C:\my ws"" --literal-pathspecs submodule update --init --checkout -- ""a/b"" && ( if exist ""C:\my ws\a\b\.git"" ( start code.exe ""C:\my ws\a\b"" ) else ( {NothingCheckedOut} ) ) || pause"),
             Assert.Single(launcher.Launches));
+    }
+
+    private const string ToBranch =
+        @"-c ""alias.to-branch=!git fetch origin && (git remote set-head origin --auto || :) && " +
+        "b=${1:-$(git rev-parse --abbrev-ref origin/HEAD | cut -c8-)} && " +
+        @"git switch --guess $b && git merge --ff-only origin/$b && :"" to-branch ";
+
+    private const string SayIfNotLatest =
+        "( if defined GITEXT_STAY ( echo Could not bring the submodule to the latest commit on its branch. & pause ) )";
+
+    [Theory]
+    [InlineData(@"\\wsl.localhost\Ubuntu\home\me\ws", @"wsl.exe -d ""Ubuntu"" --cd ""/home/me/ws/x"" -e git", @"explorer.exe ""\\wsl.localhost\Ubuntu\home\me\ws\x"" & cd .")]
+    [InlineData(@"C:\ws", @"git -C ""C:\ws\x""", @"explorer.exe ""C:\ws\x"" & cd .")]
+    public void Puts_a_submodule_on_its_branch_before_opening_it(string parent, string gitInSubmodule, string open)
+    {
+        var launcher = new RecordingLauncher();
+
+        new CheckOutSubmoduleCommand(Missing(parent, "x"), GitRepoSettingsManager.OpenFolderAction, _settings, launcher).Invoke();
+
+        Assert.Contains(
+            $@"\.git"" ( ( {gitInSubmodule} {ToBranch}|| set GITEXT_STAY=1 ) & ( {open} ) && {SayIfNotLatest} ) else (",
+            Assert.Single(launcher.Launches),
+            StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("release/2.x", "release/2.x ")]
+    [InlineData(null, "")]
+    [InlineData(".", "")]
+    [InlineData("--orphan", "")]
+    [InlineData("a & calc", "")]
+    [InlineData("a;calc", "")]
+    [InlineData("%PATH%", "")]
+    [InlineData("a\nb", "")]
+    [InlineData("a\n", "")]
+    [InlineData("$(calc)", "")]
+    public void Only_a_plain_branch_name_goes_on_the_command_line(string? branch, string argument)
+    {
+        var launcher = new RecordingLauncher();
+
+        new CheckOutSubmoduleCommand(Missing(@"C:\ws", "x", branch), GitRepoSettingsManager.OpenFolderAction, _settings, launcher).Invoke();
+
+        Assert.Contains($"to-branch {argument}|| set", Assert.Single(launcher.Launches), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Reads_the_branch_a_submodule_follows()
+    {
+        AddSubmodules(_workspace, "plain", "release");
+        File.AppendAllText(Path.Combine(_workspace, ".gitmodules"), "\tbranch = release/2.x\n");
+
+        Assert.Equal([null, "release/2.x"], Submodules().Select(s => s.SubmoduleBranch));
     }
 
     [Fact]

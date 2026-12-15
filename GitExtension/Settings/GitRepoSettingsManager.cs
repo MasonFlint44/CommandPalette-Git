@@ -64,6 +64,21 @@ public sealed class GitRepoSettingsManager : JsonSettingsManager
         Value = OpenVSCodeAction,
     };
 
+    public const string SwitchToBranch = "branch";
+    public const string StayOnCommit = "commit";
+
+    private readonly ChoiceSetSetting _submoduleCheckout = new(
+        Namespaced("submoduleCheckout"),
+        "Checking Out Submodules",
+        "What a submodule is on after checking it out from here. The latest commit on its branch is ready to work on, but its repository can then list it as changed",
+        [
+            new("Its branch, at the latest commit", SwitchToBranch),
+            new("The commit its repository records", StayOnCommit),
+        ])
+    {
+        Value = SwitchToBranch,
+    };
+
     public const string DefaultTerminalProfile = "default";
 
     // Choices are read from Windows Terminal's settings when the extension starts
@@ -91,6 +106,9 @@ public sealed class GitRepoSettingsManager : JsonSettingsManager
     public int MaxDepth => int.TryParse(_maxDepth.Value, out var depth) ? depth : 3;
 
     public string DefaultAction => _defaultAction.Value ?? OpenVSCodeAction;
+
+    /// <summary>Whether a submodule goes to its branch after it's checked out, rather than staying on the recorded commit.</summary>
+    public bool SwitchSubmodulesToBranch => _submoduleCheckout.Value != StayOnCommit;
 
     public string TerminalProfile => _terminalProfile.Value ?? DefaultTerminalProfile;
 
@@ -230,6 +248,7 @@ public sealed class GitRepoSettingsManager : JsonSettingsManager
         Settings.Add(_maxDepth);
         Settings.Add(_defaultAction);
         Settings.Add(_terminalProfile);
+        Settings.Add(_submoduleCheckout);
 
         LoadSettings();
         LoadTerminalProfileChoices();
