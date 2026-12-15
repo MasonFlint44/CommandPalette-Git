@@ -13,6 +13,7 @@ using GitExtension.Services;
 using GitExtension.Settings;
 using Microsoft.CommandPalette.Extensions;
 using Microsoft.CommandPalette.Extensions.Toolkit;
+using Windows.System;
 
 namespace GitExtension.Pages;
 
@@ -126,9 +127,7 @@ internal sealed partial class GitReposPage : DynamicListPage
                         return;
                     }
 
-                    // Git activity feeds the ordering and the remote the menu, so changes to either count
-                    changed = !_repos.Select(r => (r.FullPath, r.LastGitActivity, r.Remote))
-                        .SequenceEqual(newRepos.Select(r => (r.FullPath, r.LastGitActivity, r.Remote)));
+                    changed = !GitSubmodules.SameRepos(_repos, newRepos);
                     if (changed)
                     {
                         _repos = newRepos;
@@ -176,7 +175,7 @@ internal sealed partial class GitReposPage : DynamicListPage
         // fully-populated list item used by GetItems, so pinned dock items
         // get their context menu (MoreCommands) even before this page has
         // been visited.
-        var repo = _repos.FirstOrDefault(r => RepoCommandId(r) == id);
+        var repo = CheckedOutRepos().FirstOrDefault(r => RepoCommandId(r) == id);
         if (repo == null)
         {
             return null;
@@ -253,6 +252,49 @@ internal sealed partial class GitReposPage : DynamicListPage
         return items.ToArray();
     }
 
+    private static readonly KeyChord BrowseSubmodulesShortcut = KeyChordHelpers.FromModifiers(ctrl: true, vkey: VirtualKey.S);
+
+    private CommandContextItem BrowseSubmodulesItem(GitRepoInfo repo) =>
+        new(new SubmodulesPage(repo, _settingsManager.History, BuildSubmoduleListItem)) { RequestedShortcut = BrowseSubmodulesShortcut };
+
+    private static Tag SubmoduleCountTag(GitRepoInfo repo) =>
+        new(repo.Submodules.Count == 1 ? "1 submodule" : $"{repo.Submodules.Count} submodules");
+
+    /// <summary>A submodule's item on its repository's <see cref="SubmodulesPage"/>.</summary>
+    private ListItem BuildSubmoduleListItem(GitRepoInfo submodule)
+    {
+        if (submodule.IsCheckedOut)
+        {
+            var listItem = BuildRepoListItem(submodule);
+            listItem.Subtitle = submodule.SubmoduleFolder;
+            listItem.Tags = submodule.Submodules.Count > 0 ? [SubmoduleCountTag(submodule)] : [];
+            return listItem;
+        }
+
+        // Enter and Ctrl+Enter open it as they would any repository, after checking it out
+        string[] openActions = [GitRepoSettingsManager.OpenVSCodeAction, GitRepoSettingsManager.OpenTerminalAction, GitRepoSettingsManager.OpenFolderAction];
+        ICommand[] commands = CheckOutSubmoduleCommand.CanCheckOut(submodule)
+            ? [.. openActions
+                .OrderByDescending(a => a == _settingsManager.DefaultAction)
+                .Select(a => new CheckOutSubmoduleCommand(submodule, a, _settingsManager))]
+            : [new NoOpCommand()];
+
+        List<IContextItem> moreCommands = [.. commands.Skip(1).Select(c => new CommandContextItem(c))];
+        if (submodule.Remote is not null)
+        {
+            moreCommands.Add(new CommandContextItem(new OpenRemoteCommand(submodule.Remote)));
+        }
+
+        return new ListItem(commands[0])
+        {
+            Title = submodule.Name,
+            Subtitle = submodule.SubmoduleFolder,
+            Icon = GitIcon,
+            Tags = [new Tag("not checked out")],
+            MoreCommands = [.. moreCommands],
+        };
+    }
+
     private ListItem BuildRepoListItem(GitRepoInfo repo)
     {
         // In order of preference: Command Palette runs the first context menu item on Ctrl+Enter
@@ -274,6 +316,11 @@ internal sealed partial class GitReposPage : DynamicListPage
         [
             .. openCommands.Where(c => c.Command != defaultCommand).Select(c => new CommandContextItem(c.Command)),
         ];
+        if (repo.Submodules.Count > 0)
+        {
+            moreCommands.Add(BrowseSubmodulesItem(repo));
+        }
+
         if (repo.Remote is not null)
         {
             moreCommands.Add(new CommandContextItem(new OpenRemoteCommand(repo.Remote)));
@@ -293,16 +340,40 @@ internal sealed partial class GitReposPage : DynamicListPage
 
         moreCommands.Add(new CommandContextItem(_settingsManager.Settings.SettingsPage) { Title = "Settings", Icon = new IconInfo("\uE713") });
 
+        List<ITag> tags = [LocationTag(repo)];
+        if (repo.Parent is not null)
+        {
+            tags.Add(new Tag($"in {repo.Parent.Name}"));
+        }
+
+        if (repo.Submodules.Count > 0)
+        {
+            tags.Add(SubmoduleCountTag(repo));
+        }
+
         return new ListItem(defaultCommand)
         {
             Title = repo.Name,
             Subtitle = repo.DisplayPath,
             Icon = GitIcon,
-            Tags = [LocationTag(repo)],
+            Tags = [.. tags],
             MoreCommands = [.. moreCommands],
         };
     }
 
+    // Every repository with something to open: those found by the scan, then their submodules. A
+    // submodule's folder can be under a scan path of its own too, and is then listed once.
+    private IEnumerable<GitRepoInfo> CheckedOutRepos() =>
+        _repos.Concat(GitSubmodules.Flatten(_repos).Where(r => r.Parent is not null && r.IsCheckedOut)).DistinctBy(r => r.ChoiceKey);
+
+    // Submodules only show up in a search, and only by name: they all have their repository's name
+    // in their path, so searching for it would list every one
     private List<GitRepoInfo> FilterRepos() =>
-        RepoRanker.Rank(_repos, SearchText, _settingsManager.History, LocationLabel, DateTimeOffset.UtcNow);
+        RepoRanker.Rank(
+            string.IsNullOrWhiteSpace(SearchText) ? _repos : CheckedOutRepos(),
+            SearchText,
+            _settingsManager.History,
+            repo => repo.Parent is null ? LocationLabel(repo) : string.Empty,
+            DateTimeOffset.UtcNow,
+            repo => repo.Parent is null ? repo.DisplayPath : string.Empty);
 }

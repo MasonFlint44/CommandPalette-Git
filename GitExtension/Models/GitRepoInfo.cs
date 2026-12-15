@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for more information.
 
 using System;
+using System.Collections.Generic;
 using System.Text.RegularExpressions;
 using GitExtension.Services;
 
@@ -48,6 +49,22 @@ public sealed partial class GitRepoInfo
 
     /// <summary>The web page of the repository's origin remote (or its first remote), or null if it has none.</summary>
     public RemotePage? Remote { get; init; }
+
+    /// <summary>The repository this one is a submodule of, or null.</summary>
+    public GitRepoInfo? Parent { get; init; }
+
+    /// <summary>A submodule's path inside <see cref="Parent"/>, with forward slashes, or null.</summary>
+    public string? SubmodulePath { get; init; }
+
+    /// <summary>The folders a submodule is in inside <see cref="Parent"/>, or empty.</summary>
+    public string SubmoduleFolder =>
+        SubmodulePath is null ? string.Empty : SubmodulePath[..Math.Max(0, SubmodulePath.LastIndexOf('/'))];
+
+    /// <summary>False for a submodule whose folder is still empty.</summary>
+    public bool IsCheckedOut { get; init; } = true;
+
+    /// <summary>The repository's own submodules, checked out or not; theirs are in their own list.</summary>
+    public IReadOnlyList<GitRepoInfo> Submodules { get; internal set; } = [];
 
     /// <summary>
     /// Identifies the repository in saved choices: distro and Linux path for WSL, so switching a

@@ -57,6 +57,10 @@ public static class GitRepoScanner
         return Path.GetFullPath(path);
     }
 
+    /// <summary>What a repository's .git (a folder, or a file in a worktree or submodule) says about it.</summary>
+    internal static (DateTimeOffset? LastActivity, RemotePage? Remote) ReadGitFolder(string dotGit) =>
+        GitFolder(dotGit) is { } gitFolder ? (LastHeadChange(gitFolder), ReadRemotePage(gitFolder)) : (null, null);
+
     /// <summary>
     /// The repository's git folder: <paramref name="dotGit"/> itself, or for a worktree the
     /// folder its .git file points at. Null if that can't be read.
@@ -143,14 +147,15 @@ public static class GitRepoScanner
             var gitDir = Path.Combine(directory, ".git");
             if (Directory.Exists(gitDir) || File.Exists(gitDir))
             {
-                var name = Path.GetFileName(directory) ?? directory;
-                var gitFolder = GitFolder(gitDir);
-                results.Add(new GitRepoInfo(name, directory)
+                var (activity, remote) = ReadGitFolder(gitDir);
+                var repo = new GitRepoInfo(Path.GetFileName(directory) ?? directory, directory)
                 {
-                    LastGitActivity = gitFolder is null ? null : LastHeadChange(gitFolder),
-                    Remote = gitFolder is null ? null : ReadRemotePage(gitFolder),
-                });
-                // Don't recurse into a repo's subdirectories (avoids submodules/nested repos)
+                    LastGitActivity = activity,
+                    Remote = remote,
+                };
+                repo.Submodules = GitSubmodules.Read(repo);
+                results.Add(repo);
+                // Don't recurse into a repo's subdirectories: its submodules are read from .gitmodules
                 return;
             }
 

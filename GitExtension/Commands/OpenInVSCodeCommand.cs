@@ -31,20 +31,24 @@ internal sealed partial class OpenInVSCodeCommand : InvokableCommand
     {
         _history?.RecordOpen(_repo);
 
-        if (_repo.IsWsl)
-        {
-            // Open through the WSL remote so VS Code runs its server inside the distro.
-            // No working directory: code is a .cmd and cmd.exe rejects UNC working directories.
-            // The trailing slash says it's a folder: VS Code doesn't check remote paths, and takes
-            // one with a dot in its name (my.repo) for a file, which opens a window without it.
-            var folder = $"{_repo.LinuxPath!.TrimEnd('/')}/";
-            _launcher.Shell("code", $"--remote \"wsl+{_repo.Distro}\" \"{folder}\"");
-        }
-        else
-        {
-            _launcher.Shell("code", $"\"{_repo.FullPath}\"", _repo.FullPath);
-        }
+        // No working directory for WSL: code is a .cmd and cmd.exe rejects UNC working directories.
+        _launcher.Shell("code", Arguments(_repo), _repo.IsWsl ? null : _repo.FullPath);
 
         return CommandResult.Dismiss();
+    }
+
+    /// <summary>The arguments code opens the repository with.</summary>
+    internal static string Arguments(GitRepoInfo repo)
+    {
+        if (repo.IsWsl)
+        {
+            // Open through the WSL remote so VS Code runs its server inside the distro.
+            // The trailing slash says it's a folder: VS Code doesn't check remote paths, and takes
+            // one with a dot in its name (my.repo) for a file, which opens a window without it.
+            var folder = $"{repo.LinuxPath!.TrimEnd('/')}/";
+            return $"--remote \"wsl+{repo.Distro}\" \"{folder}\"";
+        }
+
+        return $"\"{repo.FullPath}\"";
     }
 }

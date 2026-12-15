@@ -36,17 +36,19 @@ internal static class RepoRanker
     /// when the search is empty.
     /// </summary>
     /// <param name="locationLabel">The repository's location tag (its distro, or Windows), which also matches.</param>
+    /// <param name="pathLabel">The path that matches: <see cref="GitRepoInfo.DisplayPath"/> unless given.</param>
     public static List<GitRepoInfo> Rank(
         IEnumerable<GitRepoInfo> repos,
         string? search,
         RepoHistory history,
         Func<GitRepoInfo, string> locationLabel,
-        DateTimeOffset now)
+        DateTimeOffset now,
+        Func<GitRepoInfo, string>? pathLabel = null)
     {
         var query = search?.Trim() ?? string.Empty;
 
-        return repos
-            .Select(repo => (Repo: repo, Score: Score(repo, query, history, locationLabel, now)))
+        var ranked = repos
+            .Select(repo => (Repo: repo, Score: Score(repo, query, history, locationLabel, pathLabel ?? (r => r.DisplayPath), now)))
             .Where(r => r.Score.Tier != Tier.None)
             .OrderByDescending(r => r.Score.Tier)
             .ThenByDescending(r => r.Score.WithinTier)
@@ -54,6 +56,13 @@ internal static class RepoRanker
             .ThenBy(r => r.Repo.FullPath, StringComparer.OrdinalIgnoreCase)
             .Select(r => r.Repo)
             .ToList();
+
+        // Where a repository is listed both on its own and as a submodule, its own clone takes
+        // the first of their places
+        var sameName = ranked
+            .GroupBy(r => r.Name, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => new Queue<GitRepoInfo>(g.OrderBy(r => r.Parent is not null)), StringComparer.OrdinalIgnoreCase);
+        return [.. ranked.Select(r => sameName[r.Name].Dequeue())];
     }
 
     private static (Tier Tier, double WithinTier) Score(
@@ -61,6 +70,7 @@ internal static class RepoRanker
         string query,
         RepoHistory history,
         Func<GitRepoInfo, string> locationLabel,
+        Func<GitRepoInfo, string> pathLabel,
         DateTimeOffset now)
     {
         var frecency = history.Weight(repo, now);
@@ -72,7 +82,7 @@ internal static class RepoRanker
         // Like Command Palette's title and subtitle: the name counts fully, the path and the
         // location tag less
         var nameScore = FuzzyScore(query, repo.Name);
-        var pathScore = FuzzyScore(query, repo.DisplayPath);
+        var pathScore = FuzzyScore(query, pathLabel(repo));
         var locationScore = FuzzyScore(query, locationLabel(repo));
         if (nameScore == 0 && pathScore == 0 && locationScore == 0)
         {

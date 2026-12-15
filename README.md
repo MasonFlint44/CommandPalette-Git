@@ -15,6 +15,7 @@ A [Command Palette](https://learn.microsoft.com/windows/powertoys/command-palett
 - **Terminal profiles** — Pick the Windows Terminal profile repos open with: globally, per WSL distro, or per repo
 - **Copy path** — Copy the full repository path to your clipboard
 - **WSL repositories** — Repos under `\\wsl.localhost\<distro>\` open in VS Code's WSL mode and in a WSL shell, and show their Linux path
+- **Submodules** — Browse a repo's submodules, check out the missing ones, and find the rest by searching (see [Submodules](#submodules))
 - **Location labels** — Each repo is tagged "Windows" or with its WSL distro name
 - **Search & ranking** — Fuzzy search by name, path or location, with the repos you use most at the top (see [How repos are ordered](#how-repos-are-ordered))
 - **Dock pinning** — Pin your favorite repos to the Command Palette Dock for instant access
@@ -63,10 +64,22 @@ You can change these anytime via the "Change scan paths" item at the bottom of t
 | Open in terminal | `Ctrl+Enter` (default) | Opens Windows Terminal with the repo's profile (`-p <profile> -d <path>`), so the profile's command line, including any startup command, runs in the repo folder. For WSL repos using a profile that only launches the distro (Terminal's generated profile or a distro app's), runs `wsl.exe -d <distro> --cd <linux path>` with that profile's look instead, since launchers like `ubuntu.exe` start in the home folder. Falls back to `wt.exe` if Terminal isn't a Store install |
 | Open folder | Context menu | Opens in Windows Explorer |
 | Open on GitHub | Context menu (repos with a remote) | Opens the `origin` remote's page (or the first remote's) in the browser. Named for the host: GitHub, GitLab, Bitbucket or Azure DevOps, otherwise "Open remote in browser". SSH remotes open their web page; user names and tokens in the remote are left out |
+| Browse submodules | `Ctrl+S` or context menu (repos with submodules) | Lists the repo's submodules (see [Submodules](#submodules)) |
 | Set terminal profile… | Context menu | Chooses the Windows Terminal profile this repo opens with |
 | Set terminal profile for all &lt;distro&gt; repos… | Context menu (WSL repos only) | Chooses the profile every repo in that distro opens with; repos with their own choice keep it |
 | Copy path | Context menu | Copies full path to clipboard (the Linux path for WSL repos) |
 | Copy Windows path | Context menu (WSL repos only) | Copies the `\\wsl.localhost\...` path |
+
+## Submodules
+
+A repo with submodules is tagged with how many it has, and `Enter` still opens the repo itself. Its submodules can be reached two ways:
+
+- **Browse submodules** (`Ctrl+S`) lists them all, sorted by the folder they're in. Searching there matches names and folders. A submodule with submodules of its own can be browsed the same way.
+- **Searching the repo list** finds checked-out submodules by name, at any level, tagged with the repo they're in. If you also have your own clone of one, the clone comes first. Without a search, they aren't listed.
+
+Checked-out submodules have the same actions as any repo. For one that's **not checked out**, `Enter` checks it out and then opens it: `git submodule update --init` runs for that submodule in a Windows Terminal tab, where you can see its progress and sign in if git asks. The tab closes when the submodule opens and stays if git fails. As always with submodules, it's checked out at the commit the repo points to, not on a branch, so switch to a branch before committing.
+
+Windows repos need git installed on Windows for this; WSL repos use the distro's git. Submodules whose path has characters special to the command line (such as `&` or `%`) are listed but can't be checked out from here.
 
 ## How repos are ordered
 
