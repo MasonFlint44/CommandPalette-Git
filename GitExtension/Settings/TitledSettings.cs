@@ -2,7 +2,6 @@
 // The Microsoft Corporation licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for more information.
 
-using System;
 using System.Collections.Generic;
 using System.Text.Json.Nodes;
 using Microsoft.CommandPalette.Extensions.Toolkit;
@@ -70,7 +69,7 @@ internal static class SettingLayout
                 new()
                 {
                     { "type", "TextBlock" },
-                    { "text", EscapeMarkdown(description) },
+                    { "text", description },
                     { "isSubtle", true },
                     { "size", "Small" },
                     { "spacing", "None" },
@@ -80,7 +79,4 @@ internal static class SettingLayout
             }
         },
     };
-
-    // Text blocks are Markdown, where the \\ of a network path would show as one
-    private static string EscapeMarkdown(string text) => text.Replace("\\", "\\\\", StringComparison.Ordinal);
 }

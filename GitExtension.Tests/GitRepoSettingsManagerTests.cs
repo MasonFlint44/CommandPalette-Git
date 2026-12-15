@@ -40,10 +40,10 @@ public class GitRepoSettingsManagerTests : TestEnvironment
     }
 
     [Fact]
-    public void The_form_shows_network_paths_whole()
+    public void The_form_shows_network_paths_as_written()
     {
-        // Markdown shows \\ as one backslash
-        Assert.Contains(@"\\\\wsl.localhost\\Ubuntu", (string)SettingsForm(NewSettings())[0]!["items"]![1]!["text"]!, StringComparison.Ordinal);
+        // Text blocks take Markdown, but Command Palette shows backslashes as they are
+        Assert.Contains(@" \\wsl.localhost\Ubuntu\home", (string)SettingsForm(NewSettings())[0]!["items"]![1]!["text"]!, StringComparison.Ordinal);
     }
 
     [Fact]
