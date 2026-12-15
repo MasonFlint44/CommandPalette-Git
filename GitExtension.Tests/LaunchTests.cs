@@ -41,8 +41,9 @@ public sealed class LaunchTests : IDisposable
 
     public static bool Enabled => Environment.GetEnvironmentVariable("GITEXTENSION_LAUNCH_TESTS") == "1";
 
-    // A repo folder with a space and a unique name, so windows can be found by title
-    private string RepoName => $"gitext repo {_id}";
+    // A repo folder with a space, a dot (VS Code can take it for a file) and a unique name, so
+    // windows can be found by title
+    private string RepoName => $"gitext.test repo {_id}";
 
     private GitRepoInfo MakeWslRepo()
     {

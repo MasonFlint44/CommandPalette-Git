@@ -35,7 +35,10 @@ internal sealed partial class OpenInVSCodeCommand : InvokableCommand
         {
             // Open through the WSL remote so VS Code runs its server inside the distro.
             // No working directory: code is a .cmd and cmd.exe rejects UNC working directories.
-            _launcher.Shell("code", $"--remote \"wsl+{_repo.Distro}\" \"{_repo.LinuxPath}\"");
+            // The trailing slash says it's a folder: VS Code doesn't check remote paths, and takes
+            // one with a dot in its name (my.repo) for a file, which opens a window without it.
+            var folder = $"{_repo.LinuxPath!.TrimEnd('/')}/";
+            _launcher.Shell("code", $"--remote \"wsl+{_repo.Distro}\" \"{folder}\"");
         }
         else
         {

@@ -101,7 +101,19 @@ public class OpenCommandTests : TestEnvironment
     {
         new OpenInVSCodeCommand(UbuntuRepo, launcher: _launcher).Invoke();
 
-        Assert.Equal(@"code --remote ""wsl+Ubuntu"" ""/home/me/my foo""", Assert.Single(_launcher.Launches));
+        Assert.Equal(@"code --remote ""wsl+Ubuntu"" ""/home/me/my foo/""", Assert.Single(_launcher.Launches));
+    }
+
+    // Without the trailing slash, VS Code takes a WSL path with a dot in its name for a file
+    [Theory]
+    [InlineData(@"\\wsl.localhost\Ubuntu\home\me\my.foo", "/home/me/my.foo/")]
+    [InlineData(@"\\wsl.localhost\Ubuntu\home\me\my.foo\", "/home/me/my.foo/")]
+    [InlineData(@"\\wsl.localhost\Ubuntu", "/")]
+    public void VS_Code_is_told_a_WSL_repo_is_a_folder(string path, string folder)
+    {
+        new OpenInVSCodeCommand(new GitRepoInfo("my.foo", path), launcher: _launcher).Invoke();
+
+        Assert.Equal($@"code --remote ""wsl+Ubuntu"" ""{folder}""", Assert.Single(_launcher.Launches));
     }
 
     [Fact]
