@@ -59,7 +59,7 @@ You can change these anytime via the "Change scan paths" item at the bottom of t
 
 | Action | Trigger | Description |
 |--------|---------|-------------|
-| Open in VS Code | `Enter` (default; see **Default action**) | Runs `code <path>`, or `code --remote wsl+<distro> <linux path>` for WSL repos |
+| Open in VS Code | `Enter` (default; see **Default action**) | Runs `code <path>`, or `code --folder-uri=vscode-remote://wsl+<distro><linux path>` for WSL repos |
 | Open in terminal | `Ctrl+Enter` (default) | Opens Windows Terminal with the repo's profile (`-p <profile> -d <path>`), so the profile's command line, including any startup command, runs in the repo folder. For WSL repos using a profile that only launches the distro (Terminal's generated profile or a distro app's), runs `wsl.exe -d <distro> --cd <linux path>` with that profile's look instead, since launchers like `ubuntu.exe` start in the home folder. Falls back to `wt.exe` if Terminal isn't a Store install |
 | Open folder | Context menu | Opens in Windows Explorer |
 | Open on GitHub | Context menu (repos with a remote) | Opens the `origin` remote's page (or the first remote's) in the browser. Named for the host: GitHub, GitLab, Bitbucket or Azure DevOps, otherwise "Open remote in browser". SSH remotes open their web page; user names and tokens in the remote are left out |
