@@ -45,11 +45,12 @@ public sealed class LaunchTests : IDisposable
     // windows can be found by title
     private string RepoName => $"gitext.test repo {_id}";
 
-    private GitRepoInfo MakeWslRepo()
+    private GitRepoInfo MakeWslRepo(string? name = null)
     {
-        var linuxPath = $"{_linuxRoot}/{RepoName}";
+        name ??= RepoName;
+        var linuxPath = $"{_linuxRoot}/{name}";
         Wsl($"mkdir -p \"$1/.git\"", linuxPath);
-        return new GitRepoInfo(RepoName, $@"\\wsl.localhost\{Distro}{linuxPath.Replace('/', '\\')}");
+        return new GitRepoInfo(name, $@"\\wsl.localhost\{Distro}{linuxPath.Replace('/', '\\')}");
     }
 
     private GitRepoInfo MakeWindowsRepo()
@@ -127,6 +128,26 @@ public sealed class LaunchTests : IDisposable
         var title = WaitForWindow(title => title.Contains(RepoName, StringComparison.Ordinal), TimeSpan.FromSeconds(90));
 
         Assert.Contains($"[WSL: {Distro}]", title, StringComparison.Ordinal);
+    }
+
+    [Fact(Skip = Skip, SkipUnless = nameof(Enabled))]
+    public void VS_Code_goes_to_the_window_a_WSL_repo_is_already_open_in()
+    {
+        var repo = MakeWslRepo($"gitext-test-repo-{_id}");
+        bool IsRepoWindow(string title) => title.Contains(repo.Name, StringComparison.Ordinal);
+
+        // As VS Code's own command line opens it
+        Launcher.Default.Shell("code", $"--remote \"wsl+{Distro}\" \"{repo.LinuxPath}\"");
+        WaitForWindow(IsRepoWindow, TimeSpan.FromSeconds(90));
+
+        new OpenInVSCodeCommand(repo).Invoke();
+
+        List<IntPtr> windows = [];
+        var openedAnother = WaitUntil(
+            () => (windows = [.. TopLevelWindows(null).Where(w => IsRepoWindow(WindowTitle(w)))]).Count > 1,
+            TimeSpan.FromSeconds(20));
+        _windowsToClose.AddRange(windows);
+        Assert.False(openedAnother, "Opened a second window");
     }
 
     [Fact(Skip = Skip, SkipUnless = nameof(Enabled))]
