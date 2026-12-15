@@ -26,6 +26,16 @@ A [Command Palette](https://learn.microsoft.com/windows/powertoys/command-palett
 
 This is a fork of [niels9001/CommandPalette-Git](https://github.com/niels9001/CommandPalette-Git) with its own package name, so it installs alongside the original. If you have both, disable one in Command Palette's extension settings so repos aren't listed twice. The fork keeps its own settings, so scan paths need setting up again.
 
+### Install
+
+You need [PowerToys](https://github.com/microsoft/PowerToys) with Command Palette enabled, and Windows Developer Mode (Settings > System > For developers), because releases aren't signed. Then run this in PowerShell:
+
+```powershell
+irm https://github.com/MasonFlint44/CommandPalette-Git/releases/latest/download/Install.ps1 | iex
+```
+
+Run it again to update; your settings are kept. The [changelog](CHANGELOG.md) says what's new. To uninstall, remove "Git repositories for Command Palette (fork)" in Settings > Apps.
+
 ### Build and install from source
 
 **Prerequisites:**
@@ -93,6 +103,12 @@ The list follows Command Palette's own ranking, so repos you use rise to the top
 - **With a search**, how the name matches comes first: an exact name, then names starting with the search, then a word in the name starting with it or its initials (`cpg` for `CommandPalette-Git`), then any fuzzy match of the name, path or location. Within each of those, better matches and more used repos come first.
 
 Usage is kept in `GitExtension.history.json` next to the extension's settings.
+
+## Releasing
+
+1. In a PR, add the version to `CHANGELOG.md` and set it in `GitExtension.csproj` and `Package.appxmanifest` (`1.2.3` is `1.2.3.0` there).
+2. Once merged, tag it: `git tag v1.2.3` and `git push origin v1.2.3`. The Release workflow runs the tests, builds x64 and ARM64, and drafts a release with the changelog entry.
+3. Try the draft's zip with `scripts\Install.ps1 -Zip <file>`, then publish it. The install command only sees published releases.
 
 ## Running the tests
 

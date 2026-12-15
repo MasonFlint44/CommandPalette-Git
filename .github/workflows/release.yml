@@ -1,0 +1,41 @@
+# Push a tag like v1.2.3 to build that version and draft its release. Try the draft, then publish
+# it: the install command only sees published releases.
+name: Release
+
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    uses: ./.github/workflows/test.yml
+
+  release:
+    needs: test
+    runs-on: windows-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 10.0.x
+      - name: Build
+        shell: pwsh
+        run: |
+          foreach ($platform in 'x64', 'ARM64') {
+              ./scripts/Build-Release.ps1 -Platform $platform -Version $env:GITHUB_REF_NAME.TrimStart('v')
+          }
+      - name: Draft the release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create $env:GITHUB_REF_NAME --draft --verify-tag --title $env:GITHUB_REF_NAME --notes-file artifacts/notes.md (Get-ChildItem artifacts/*.zip) scripts/Install.ps1
+          if ($LASTEXITCODE -ne 0) { throw 'Creating the release failed.' }
