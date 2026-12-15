@@ -146,10 +146,16 @@ Contributions are welcome! Please open an issue or submit a pull request.
 4. Push to the branch (`git push origin feature/amazing-feature`)
 5. Open a Pull Request
 
+## Credits
+
+- [Niels Laute](https://github.com/niels9001) created [the original extension](https://github.com/niels9001/CommandPalette-Git), which this is a fork of.
+- [BambinoSK](https://github.com/BambinoSK) wrote the **Default action** setting this one grew from ([niels9001/CommandPalette-Git#5](https://github.com/niels9001/CommandPalette-Git/pull/5)).
+- [Joe Finney](https://github.com/TheJoeFin) fixed the missing menu on pinned repos, and worked on opening terminals in front ([niels9001/CommandPalette-Git#6](https://github.com/niels9001/CommandPalette-Git/pull/6)).
+
 ## License
 
 This project is licensed under the MIT License — see the [LICENSE](LICENSE) file for details.
 
 ## Privacy
 
-This extension operates entirely offline and does not collect any data. See [PRIVACY.md](PRIVACY.md) for details.
+This extension does not collect any data and makes no network requests of its own. Checking out a submodule runs your own git, which downloads from the submodule's remote. See [PRIVACY.md](PRIVACY.md) for details.
