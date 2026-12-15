@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.1 — 2026-12-15
+
+- Each setting has a title, with a shorter explanation under it.
+- The install script says to run Command Palette's **Reload** command. After an update,
+  Command Palette lists the old version next to the new one until then.
+
 ## 0.2.0 — 2026-12-15
 
 The first release of this fork. Since [niels9001/CommandPalette-Git](https://github.com/niels9001/CommandPalette-Git):

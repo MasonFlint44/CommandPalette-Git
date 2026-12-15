@@ -58,4 +58,4 @@ if (-not $manifest) {
 
 Add-AppxPackage -Register $manifest.FullName -ForceApplicationShutdown
 Write-Host "Installed $packageName from $($manifest.DirectoryName)."
-Write-Host "If Command Palette doesn't pick it up, run its 'Reload' command."
+Write-Host "Now run Command Palette's 'Reload' command. Until then it can list the old version too."
