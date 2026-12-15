@@ -20,11 +20,14 @@ public sealed class GitRepoSettingsManager : JsonSettingsManager
 
     private static string Namespaced(string propertyName) => $"{Namespace}.{propertyName}";
 
-    private readonly TextSetting _scanPaths = new(
+    private readonly TitledTextSetting _scanPaths = new(
         Namespaced("scanPaths"),
-        "Scan Paths",
-        "Semicolon-separated list of root directories to scan for git repositories (e.g. D:\\Projects;C:\\Users\\me\\repos). For WSL, use the distro's network path (e.g. \\\\wsl.localhost\\Ubuntu\\home\\me\\git)",
-        string.Empty);
+        "Scan paths",
+        @"Folders to search for repositories, separated by semicolons. For WSL, use a path like \\wsl.localhost\Ubuntu\home\me\git",
+        string.Empty)
+    {
+        Placeholder = @"D:\Projects;C:\Users\me\repos",
+    };
 
     private static readonly List<ChoiceSetSetting.Choice> DepthChoices =
     [
@@ -35,10 +38,10 @@ public sealed class GitRepoSettingsManager : JsonSettingsManager
         new("6", "6"),
     ];
 
-    private readonly ChoiceSetSetting _maxDepth = new(
+    private readonly TitledChoiceSetting _maxDepth = new(
         Namespaced("maxDepth"),
-        "Max Scan Depth",
-        "Maximum directory depth to search for .git folders",
+        "Scan depth",
+        "How many folders deep to look",
         DepthChoices)
     {
         Value = "3",
@@ -55,10 +58,10 @@ public sealed class GitRepoSettingsManager : JsonSettingsManager
         new("Open folder", OpenFolderAction),
     ];
 
-    private readonly ChoiceSetSetting _defaultAction = new(
+    private readonly TitledChoiceSetting _defaultAction = new(
         Namespaced("defaultAction"),
-        "Default Action",
-        "Action performed when pressing Enter on a repository. Ctrl+Enter runs the next of VS Code, terminal and folder; the rest are in the context menu (Ctrl+K)",
+        "Default action",
+        "What Enter does on a repository. Ctrl+Enter does the next one, and the rest are in the menu (Ctrl+K)",
         DefaultActionChoices)
     {
         Value = OpenVSCodeAction,
@@ -67,13 +70,13 @@ public sealed class GitRepoSettingsManager : JsonSettingsManager
     public const string SwitchToBranch = "branch";
     public const string StayOnCommit = "commit";
 
-    private readonly ChoiceSetSetting _submoduleCheckout = new(
+    private readonly TitledChoiceSetting _submoduleCheckout = new(
         Namespaced("submoduleCheckout"),
-        "Checking Out Submodules",
-        "What a submodule is on after checking it out from here. The latest commit on its branch is ready to work on, but its repository can then list it as changed",
+        "After checking out a submodule",
+        "On its branch, it's ready to work on, but the repository it's in can list it as changed",
         [
-            new("Its branch, at the latest commit", SwitchToBranch),
-            new("The commit its repository records", StayOnCommit),
+            new("Switch to its branch, at the latest commit", SwitchToBranch),
+            new("Stay on the commit the repository records", StayOnCommit),
         ])
     {
         Value = SwitchToBranch,
@@ -82,10 +85,10 @@ public sealed class GitRepoSettingsManager : JsonSettingsManager
     public const string DefaultTerminalProfile = "default";
 
     // Choices are read from Windows Terminal's settings when the extension starts
-    private readonly ChoiceSetSetting _terminalProfile = new(
+    private readonly TitledChoiceSetting _terminalProfile = new(
         Namespaced("terminalProfile"),
-        "Terminal Profile",
-        "Windows Terminal profile to open Windows repositories with. WSL repositories use their distro app's profile (e.g. Ubuntu's) or the one Terminal generated for the distro, falling back to this only if neither exists. Each repository or distro can choose its own from a repository's context menu",
+        "Terminal profile",
+        "For Windows repositories. WSL ones use their distro's profile if it has one. A repository's menu can set its own",
         [
             new("Windows Terminal default", DefaultTerminalProfile),
             .. TerminalProfiles.Load().Where(p => !p.Hidden).Select(p => new ChoiceSetSetting.Choice(p.Label, p.Id)),

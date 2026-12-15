@@ -34,7 +34,7 @@ You need [PowerToys](https://github.com/microsoft/PowerToys) with Command Palett
 irm https://github.com/MasonFlint44/CommandPalette-Git/releases/latest/download/Install.ps1 | iex
 ```
 
-Run it again to update; your settings are kept. The [changelog](CHANGELOG.md) says what's new. To uninstall, remove "Git repositories for Command Palette (fork)" in Settings > Apps.
+Run it again to update; your settings are kept. Then run Command Palette's **Reload** command, which otherwise keeps listing the old version too. The [changelog](CHANGELOG.md) says what's new. To uninstall, remove "Git repositories for Command Palette (fork)" in Settings > Apps.
 
 ### Build and install from source
 
@@ -60,10 +60,10 @@ When you first open the extension, you'll be prompted to configure your scan pat
 | Setting | Description | Default |
 |---------|-------------|---------|
 | **Scan paths** | Semicolon-separated root directories (e.g. `D:\Projects;C:\repos`). For WSL, use the distro's network path (e.g. `\\wsl.localhost\Ubuntu\home\me\git`) | *(empty)* |
-| **Max scan depth** | How deep to recurse into directories (2–6) | 3 |
+| **Scan depth** | How deep to recurse into directories (2–6) | 3 |
 | **Terminal profile** | Windows Terminal profile to open repos with. Order: the repo's own choice, then for WSL repos the distro's choice, the distro app's profile (e.g. the Ubuntu app's) and the profile Terminal generated for the distro, then this setting, then Windows Terminal's default. Repo and distro choices are made from a repo's context menu | Windows Terminal default |
 | **Default action** | What `Enter` does on a repository: open in VS Code, open in terminal, or open folder. `Ctrl+Enter` runs the next of those in that order (terminal, or VS Code if terminal is on `Enter`), and the third is in the context menu | Open in VS Code |
-| **Checking out submodules** | What a submodule is on after it's checked out from here: its branch at the latest commit, or the commit its repo records (see [Submodules](#submodules)) | Its branch |
+| **After checking out a submodule** | Switch to its branch at the latest commit, or stay on the commit its repo records (see [Submodules](#submodules)) | Switch to its branch |
 
 You can change these anytime via the "Change scan paths" item at the bottom of the repo list, or through the extension's settings page.
 
@@ -91,7 +91,7 @@ A repo with submodules is tagged with how many it has, and `Enter` still opens t
 Checked-out submodules have the same actions as any repo. For one that's **not checked out**, `Enter` checks it out and then opens it: `git submodule update --init` runs for that submodule in a Windows Terminal tab, where you can see its progress and sign in if git asks. The tab closes when the submodule opens and stays if git or opening it fails. 
 Git checks a submodule out at the commit its repo records, not on a branch. So that you can start working, it's then switched to its branch (the one `.gitmodules` names, or else the remote's default) at the latest commit. Commits you already have on that branch are never discarded. If the switch fails, for example because you're offline, the submodule still opens and the tab stays to say so.
 
-When the branch is ahead of the recorded commit, git lists the submodule as modified in its repo. That's harmless, but leave it out of your commits there unless you mean to update it. To stay on the recorded commit instead, change **Checking out submodules** in the settings. Submodules you already had checked out are never switched.
+When the branch is ahead of the recorded commit, git lists the submodule as modified in its repo. That's harmless, but leave it out of your commits there unless you mean to update it. To stay on the recorded commit instead, change **After checking out a submodule** in the settings. Submodules you already had checked out are never switched.
 
 Windows repos need git installed on Windows for this; WSL repos use the distro's git. Submodules whose path has characters special to the command line (such as `&` or `%`) are listed but can't be checked out from here. A submodule has its own terminal profile choice; it doesn't follow its repo's.
 
