@@ -33,24 +33,28 @@ internal sealed partial class OpenInTerminalCommand : InvokableCommand
     {
         _settingsManager.History.RecordOpen(_repo);
 
-        var profile = TerminalProfiles.Resolve(_repo, _settingsManager, TerminalProfiles.Load());
+        _launcher.Terminal(Arguments(_repo, _settingsManager));
+
+        return CommandResult.Dismiss();
+    }
+
+    /// <summary>The arguments wt.exe opens the repository with.</summary>
+    internal static string Arguments(GitRepoInfo repo, GitRepoSettingsManager settingsManager)
+    {
+        var profile = TerminalProfiles.Resolve(repo, settingsManager, TerminalProfiles.Load());
         var profileArgument = profile is null ? string.Empty : $"-p \"{profile.Id}\" ";
 
-        if (_repo.IsWsl && (profile is null || profile.IsDistroLauncher))
+        if (repo.IsWsl && (profile is null || profile.IsDistroLauncher))
         {
             // Profiles that only launch a distro (Terminal's generated ones, distro apps' ones) get
             // wsl.exe in place of their command line: a distro app's launcher such as ubuntu.exe
             // opens interactive shells in the home folder whatever the starting directory. The
             // profile still provides the look (colours, icon, font, tab title).
-            _launcher.Terminal($"{profileArgument}wsl.exe -d \"{_repo.Distro}\" --cd \"{_repo.LinuxPath}\"");
-        }
-        else
-        {
-            // The profile keeps its own command line, startup commands included. wsl.exe-based
-            // command lines start in the \\wsl.localhost folder's matching Linux path.
-            _launcher.Terminal($"{profileArgument}-d \"{_repo.FullPath}\"");
+            return $"{profileArgument}wsl.exe -d \"{repo.Distro}\" --cd \"{repo.LinuxPath}\"";
         }
 
-        return CommandResult.Dismiss();
+        // The profile keeps its own command line, startup commands included. wsl.exe-based
+        // command lines start in the \\wsl.localhost folder's matching Linux path.
+        return $"{profileArgument}-d \"{repo.FullPath}\"";
     }
 }

@@ -28,7 +28,25 @@ internal static partial class GitRemotes
     internal static List<(string Name, string Url)> RemoteUrls(string config)
     {
         var remotes = new List<(string Name, string Url)>();
-        string? remote = null;
+        foreach (var (name, key, url) in Entries(config, "remote"))
+        {
+            if (key == "url" && url.Length > 0 && !remotes.Any(r => r.Name == name))
+            {
+                remotes.Add((name, url));
+            }
+        }
+
+        return remotes;
+    }
+
+    /// <summary>
+    /// The settings in a git config file's <c>[section "name"]</c> sections, in order, with each
+    /// key in lower case.
+    /// </summary>
+    internal static List<(string Name, string Key, string Value)> Entries(string config, string section)
+    {
+        var entries = new List<(string Name, string Key, string Value)>();
+        string? name = null;
 
         foreach (var rawLine in config.Split('\n'))
         {
@@ -40,27 +58,21 @@ internal static partial class GitRemotes
 
             if (line[0] == '[')
             {
-                var header = RemoteHeaderRegex().Match(line);
-                remote = header.Success ? Unescape(header.Groups["name"].Value) : null;
+                var header = SectionHeaderRegex().Match(line);
+                name = header.Success && header.Groups["section"].Value.Equals(section, StringComparison.OrdinalIgnoreCase)
+                    ? Unescape(header.Groups["name"].Value)
+                    : null;
                 continue;
             }
 
             var equals = line.IndexOf('=');
-            if (remote is null || equals < 0 ||
-                !line[..equals].Trim().Equals("url", StringComparison.OrdinalIgnoreCase) ||
-                remotes.Any(r => r.Name == remote))
+            if (name is not null && equals >= 0)
             {
-                continue;
-            }
-
-            var url = Value(line[(equals + 1)..]);
-            if (url.Length > 0)
-            {
-                remotes.Add((remote, url));
+                entries.Add((name, line[..equals].Trim().ToLowerInvariant(), Value(line[(equals + 1)..])));
             }
         }
 
-        return remotes;
+        return entries;
     }
 
     /// <summary>
@@ -125,6 +137,22 @@ internal static partial class GitRemotes
         return AzureDevOpsPage(host, path) ?? new RemotePage($"{scheme}://{host}{port}{path}", HostName(host));
     }
 
+    /// <summary>
+    /// The web page for a submodule's URL in .gitmodules, which can be relative to the remote of
+    /// the repository it's in (../other.git).
+    /// </summary>
+    public static RemotePage? SubmodulePage(string url, RemotePage? parent)
+    {
+        if (!url.StartsWith("./", StringComparison.Ordinal) && !url.StartsWith("../", StringComparison.Ordinal))
+        {
+            return WebPage(url);
+        }
+
+        return Uri.TryCreate($"{parent?.Url}/", UriKind.Absolute, out var repo) && Uri.TryCreate(repo, url, out var resolved)
+            ? WebPage(resolved.AbsoluteUri)
+            : null;
+    }
+
     // Azure DevOps's SSH remotes look nothing like its web pages:
     // git@ssh.dev.azure.com:v3/org/project/repo -> https://dev.azure.com/org/project/_git/repo
     // org@vs-ssh.visualstudio.com:v3/org/project/repo -> https://org.visualstudio.com/project/_git/repo
@@ -186,9 +214,9 @@ internal static partial class GitRemotes
 
     private static string Unescape(string name) => Regex.Replace(name, @"\\(.)", "$1");
 
-    // [remote "origin"]; section names are case-insensitive, subsection names aren't
-    [GeneratedRegex(@"^\[\s*remote\s+""(?<name>(?:[^""\\]|\\.)*)""\s*\]", RegexOptions.IgnoreCase)]
-    private static partial Regex RemoteHeaderRegex();
+    // [remote "origin"] or [submodule "path"]; section names are case-insensitive, subsection names aren't
+    [GeneratedRegex(@"^\[\s*(?<section>[\w.-]+)\s+""(?<name>(?:[^""\\]|\\.)*)""\s*\]", RegexOptions.IgnoreCase)]
+    private static partial Regex SectionHeaderRegex();
 
     [GeneratedRegex(@"^(?:[^@/\s]+@)?(?<host>[^:/\s]+):(?<path>.+)$")]
     private static partial Regex ScpLikeRegex();

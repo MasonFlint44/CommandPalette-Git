@@ -160,6 +160,140 @@ public sealed class LaunchTests : IDisposable
         Assert.DoesNotContain("[WSL", title, StringComparison.Ordinal);
     }
 
+    [Theory(Skip = Skip, SkipUnless = nameof(Enabled))]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Checking_out_a_submodule_opens_it_on_its_branch_and_closes_the_terminal(bool wsl)
+    {
+        var submodule = MakeMissingSubmodule(wsl);
+
+        new CheckOutSubmoduleCommand(submodule, GitRepoSettingsManager.OpenVSCodeAction, _settings, new NewWindowLauncher()).Invoke();
+
+        var title = WaitForWindow(
+            title => title.Contains(submodule.Name, StringComparison.Ordinal) && title.Contains("Visual Studio Code", StringComparison.Ordinal),
+            TimeSpan.FromSeconds(90));
+        Assert.Equal(wsl, title.Contains($"[WSL: {Distro}]", StringComparison.Ordinal));
+        Assert.Equal("new", File.ReadAllText(Path.Combine(submodule.FullPath, "readme")).Trim());
+        Assert.Equal("trunk", CurrentBranch(submodule));
+        AssertTerminalCloses();
+    }
+
+    [Fact(Skip = Skip, SkipUnless = nameof(Enabled))]
+    public void Checking_out_can_stay_on_the_recorded_commit()
+    {
+        _settings.Settings.Update($$"""{ "gitRepos.submoduleCheckout": "{{GitRepoSettingsManager.StayOnCommit}}" }""");
+        var submodule = MakeMissingSubmodule();
+
+        new CheckOutSubmoduleCommand(submodule, GitRepoSettingsManager.OpenFolderAction, _settings, new NewWindowLauncher()).Invoke();
+
+        Assert.True(WaitForExplorerAt(submodule.FullPath), $"No Explorer window at {submodule.FullPath}");
+        Assert.Equal("old", File.ReadAllText(Path.Combine(submodule.FullPath, "readme")).Trim());
+        Assert.Equal(string.Empty, CurrentBranch(submodule));
+        AssertTerminalCloses();
+    }
+
+    [Fact(Skip = Skip, SkipUnless = nameof(Enabled))]
+    public void A_submodule_that_cant_get_the_latest_still_opens_and_the_terminal_says_so()
+    {
+        var submodule = MakeMissingSubmodule();
+        Wsl("rm -rf \"$1/source\"", _linuxRoot);
+
+        new CheckOutSubmoduleCommand(submodule, GitRepoSettingsManager.OpenFolderAction, _settings, new NewWindowLauncher()).Invoke();
+
+        Assert.True(WaitForExplorerAt(submodule.FullPath), $"No Explorer window at {submodule.FullPath}");
+        Assert.Equal("old", File.ReadAllText(Path.Combine(submodule.FullPath, "readme")).Trim());
+
+        Thread.Sleep(TimeSpan.FromSeconds(5));
+        var terminals = TerminalWindows().ToList();
+        _windowsToClose.AddRange(terminals);
+        Assert.NotEmpty(terminals);
+    }
+
+    private static string CurrentBranch(GitRepoInfo repo)
+    {
+        var dotGit = File.ReadAllText(Path.Combine(repo.FullPath, ".git"))["gitdir: ".Length..].Trim();
+        var head = File.ReadAllText(Path.Combine(Path.GetFullPath(dotGit.Replace('/', '\\'), repo.FullPath), "HEAD")).Trim();
+        const string prefix = "ref: refs/heads/";
+        return head.StartsWith(prefix, StringComparison.Ordinal) ? head[prefix.Length..] : string.Empty;
+    }
+
+    [Fact(Skip = Skip, SkipUnless = nameof(Enabled))]
+    public void Checking_out_a_WSL_submodule_opens_its_folder_and_closes_the_terminal()
+    {
+        var submodule = MakeMissingSubmodule();
+
+        new CheckOutSubmoduleCommand(submodule, GitRepoSettingsManager.OpenFolderAction, _settings, new NewWindowLauncher()).Invoke();
+
+        Assert.True(WaitForExplorerAt(submodule.FullPath), $"No Explorer window at {submodule.FullPath}");
+        Assert.True(File.Exists(Path.Combine(submodule.FullPath, "readme")));
+        AssertTerminalCloses();
+    }
+
+    private void AssertTerminalCloses()
+    {
+        List<IntPtr> terminals = [];
+        var closed = WaitUntil(() => (terminals = [.. TerminalWindows()]).Count == 0, LaunchTimeout);
+        _windowsToClose.AddRange(terminals);
+        Assert.True(closed, $"The terminal stayed open: {string.Join(", ", terminals.Select(WindowTitle))}");
+    }
+
+    [Theory(Skip = Skip, SkipUnless = nameof(Enabled))]
+    [InlineData("not in git")]
+    [InlineData("a file")]
+    public void The_terminal_stays_open_when_nothing_is_checked_out(string path)
+    {
+        var submodule = MakeMissingSubmodule();
+        var notSubmodule = new GitRepoInfo($"{path} {_id}", Path.Combine(submodule.Parent!.FullPath, path)) { Parent = submodule.Parent, SubmodulePath = path, IsCheckedOut = false };
+
+        new CheckOutSubmoduleCommand(notSubmodule, GitRepoSettingsManager.OpenVSCodeAction, _settings, new NewWindowLauncher()).Invoke();
+
+        List<IntPtr> terminals = [];
+        var opened = WaitUntil(() => (terminals = [.. TerminalWindows()]).Count > 0, LaunchTimeout);
+        _windowsToClose.AddRange(terminals);
+        Assert.True(opened, "No terminal opened");
+
+        Thread.Sleep(TimeSpan.FromSeconds(8));
+        Assert.NotEmpty(TerminalWindows());
+    }
+
+    /// <summary>
+    /// A real repository with a file, "a file", and a submodule that isn't checked out. Its readme
+    /// says "old" at the recorded commit and "new" at the latest on its default branch, trunk.
+    /// </summary>
+    private GitRepoInfo MakeMissingSubmodule(bool wsl = true)
+    {
+        var name = $"gitext.test sub {_id}";
+        var parent = wsl ? MakeWslRepo() : MakeWindowsRepo();
+
+        // Git keeps the submodule's own repository after deinit, so checking it out needs no network
+        var script =
+            """
+            export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
+            git init -q -b trunk "$1/../source" && cd "$1/../source" && echo old > readme && git add . && git commit -qm x &&
+            rm -rf "$1/.git" && git init -q "$1" && cd "$1" && echo hi > "a file" && git add . &&
+            git -c protocol.file.allow=always submodule --quiet add "$1/../source" "in a folder/$2" &&
+            git commit -qm x && git submodule --quiet deinit -f "in a folder/$2" &&
+            cd "$1/../source" && echo new > readme && git commit -qam y
+            :
+            """.ReplaceLineEndings("\n");
+        if (wsl)
+        {
+            Wsl(script, parent.LinuxPath!, name);
+        }
+        else
+        {
+            // Git for Windows runs aliases in its own sh
+            Run("git", "-C", _windowsRoot, "-c", $"alias.setup=!{script}", "setup", parent.FullPath.Replace('\\', '/'), name);
+        }
+
+        return new GitRepoInfo(name, $@"{parent.FullPath}\in a folder\{name}")
+        {
+            Parent = parent,
+            SubmodulePath = $"in a folder/{name}",
+            IsCheckedOut = false,
+        };
+    }
+
     [Fact(Skip = Skip, SkipUnless = nameof(Enabled))]
     public void Explorer_opens_a_WSL_repo()
     {
@@ -181,23 +315,29 @@ public sealed class LaunchTests : IDisposable
     }
 
     /// <summary>
+    /// The Terminal windows this test opened, by the ID in their title. Windows that merely appeared
+    /// during the test could be the user's, and closing one ends what's running in it.
+    /// </summary>
+    private List<IntPtr> TerminalWindows() =>
+        [.. TopLevelWindows(TerminalWindowClass).Where(w => WindowTitle(w).Contains(_id, StringComparison.Ordinal))];
+
+    /// <summary>
     /// Runs the command as Command Palette would, but in a new Terminal window, so that closing
     /// it afterwards can't close tabs the user has open.
     /// </summary>
     private void OpenInTerminal(GitRepoInfo repo)
     {
-        var before = TopLevelWindows(TerminalWindowClass);
-        new OpenInTerminalCommand(repo, _settings, new NewWindowLauncher()).Invoke();
+        new OpenInTerminalCommand(repo, _settings, new NewWindowLauncher($"--title=gitext-{_id} --suppressApplicationTitle ")).Invoke();
 
         List<IntPtr> opened = [];
-        var found = WaitUntil(() => (opened = [.. TopLevelWindows(TerminalWindowClass).Except(before)]).Count > 0, LaunchTimeout);
+        var found = WaitUntil(() => (opened = [.. TerminalWindows()]).Count > 0, LaunchTimeout);
         _windowsToClose.AddRange(opened);
         Assert.True(found, "No new Windows Terminal window opened");
     }
 
-    private sealed class NewWindowLauncher : Launcher
+    private sealed class NewWindowLauncher(string options = "") : Launcher
     {
-        public override void Terminal(string arguments) => base.Terminal($"-w new {arguments}");
+        public override void Terminal(string arguments) => base.Terminal($"-w new {options}{arguments}");
     }
 
     /// <summary>The names of the processes in the distro whose working folder is <paramref name="linuxPath"/>.</summary>
@@ -259,10 +399,13 @@ public sealed class LaunchTests : IDisposable
     }
 
     /// <summary>Runs a sh script in the distro with the given arguments ($1, ...) and returns its output.</summary>
-    private static string Wsl(string script, params string[] arguments)
+    private static string Wsl(string script, params string[] arguments) =>
+        Run("wsl.exe", ["-d", Distro, "-e", "sh", "-c", script, "sh", .. arguments]);
+
+    private static string Run(string program, params string[] arguments)
     {
-        var start = new ProcessStartInfo("wsl.exe") { RedirectStandardOutput = true, UseShellExecute = false };
-        foreach (var argument in (string[])["-d", Distro, "-e", "sh", "-c", script, "sh", .. arguments])
+        var start = new ProcessStartInfo(program) { RedirectStandardOutput = true, UseShellExecute = false };
+        foreach (var argument in arguments)
         {
             start.ArgumentList.Add(argument);
         }
@@ -320,9 +463,15 @@ public sealed class LaunchTests : IDisposable
         Wsl("rm -rf \"$1\"", _linuxRoot);
         try
         {
+            // Git's objects are read-only, which Windows won't delete
+            foreach (var file in new DirectoryInfo(_windowsRoot).EnumerateFiles("*", SearchOption.AllDirectories))
+            {
+                file.Attributes = FileAttributes.Normal;
+            }
+
             Directory.Delete(_windowsRoot, recursive: true);
         }
-        catch (IOException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
         }
     }
