@@ -19,6 +19,26 @@ public class TerminalProfileLoadTests : TestEnvironment
     }
 
     [Fact]
+    public void Finds_the_settings_of_whichever_terminal_is_installed()
+    {
+        const string regular = @"Packages\Microsoft.WindowsTerminal_8wekyb3d8bbwe\LocalState\settings.json";
+        const string preview = @"Packages\Microsoft.WindowsTerminalPreview_8wekyb3d8bbwe\LocalState\settings.json";
+        const string unpackaged = @"Microsoft\Windows Terminal\settings.json";
+
+        Assert.Equal(Path.Combine(Directory, regular), TerminalProfiles.FindSettingsPath(Directory));
+
+        // Added from last choice to first, so each one takes over from the one before
+        foreach (var settings in new[] { unpackaged, preview, regular })
+        {
+            var path = Path.Combine(Directory, settings);
+            System.IO.Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(path, "{}");
+
+            Assert.Equal(path, TerminalProfiles.FindSettingsPath(Directory));
+        }
+    }
+
+    [Fact]
     public void Missing_or_broken_settings_give_no_profiles()
     {
         Assert.Empty(TerminalProfiles.Load());

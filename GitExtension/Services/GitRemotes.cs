@@ -41,7 +41,7 @@ internal static partial class GitRemotes
 
     /// <summary>
     /// The settings in a git config file's <c>[section "name"]</c> sections, in order, with each
-    /// key in lower case.
+    /// key in lower case. Reads the older <c>[section.name]</c> style too, whose names git lowercases.
     /// </summary>
     internal static List<(string Name, string Key, string Value)> Entries(string config, string section)
     {
@@ -60,7 +60,7 @@ internal static partial class GitRemotes
             {
                 var header = SectionHeaderRegex().Match(line);
                 name = header.Success && header.Groups["section"].Value.Equals(section, StringComparison.OrdinalIgnoreCase)
-                    ? Unescape(header.Groups["name"].Value)
+                    ? header.Groups["dotted"].Success ? header.Groups["dotted"].Value.ToLowerInvariant() : Unescape(header.Groups["name"].Value)
                     : null;
                 continue;
             }
@@ -214,8 +214,9 @@ internal static partial class GitRemotes
 
     private static string Unescape(string name) => Regex.Replace(name, @"\\(.)", "$1");
 
-    // [remote "origin"] or [submodule "path"]; section names are case-insensitive, subsection names aren't
-    [GeneratedRegex(@"^\[\s*(?<section>[\w.-]+)\s+""(?<name>(?:[^""\\]|\\.)*)""\s*\]", RegexOptions.IgnoreCase)]
+    // [remote "origin"], [submodule "path"] or the older [remote.origin]; section names are
+    // case-insensitive, quoted subsection names aren't
+    [GeneratedRegex(@"^\[\s*(?<section>[\w-]+)(?:\.(?<dotted>[\w.-]+)|\s+""(?<name>(?:[^""\\]|\\.)*)"")\s*\]", RegexOptions.IgnoreCase)]
     private static partial Regex SectionHeaderRegex();
 
     [GeneratedRegex(@"^(?:[^@/\s]+@)?(?<host>[^:/\s]+):(?<path>.+)$")]
