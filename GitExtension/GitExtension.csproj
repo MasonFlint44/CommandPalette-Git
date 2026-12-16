@@ -115,6 +115,10 @@
          feel free to disable this if needed -->
     <PublishTrimmed>true</PublishTrimmed>
 
+    <!-- Writing debug symbols sometimes crashes the trimmer (0xC0000005 in
+         ISymUnmanagedWriter2.Close), which fails the release build -->
+    <TrimmerRemoveSymbols>true</TrimmerRemoveSymbols>
+
     <!-- In release, also ignore the aforementioned ILLink warning -->
     <ILLinkTreatWarningsAsErrors>false</ILLinkTreatWarningsAsErrors>
   </PropertyGroup>
