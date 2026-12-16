@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.3 — 2026-12-15
+
+- Terminal profiles work when you only have Windows Terminal Preview, or a Windows Terminal
+  that wasn't installed as an app package.
+- **Open on GitHub** finds remotes written in git's older `[remote.origin]` style.
+- The [privacy policy](PRIVACY.md) says that what's saved on your device can include personal
+  details, such as a user name in a repository's path.
+
 ## 0.2.2 — 2026-12-15
 
 - Fixed the install script breaking the extension when it reinstalled the version you already

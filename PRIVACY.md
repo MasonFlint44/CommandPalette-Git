@@ -10,12 +10,12 @@ Git Repositories for Command Palette is an extension that helps you discover and
 
 ### Data Collection
 
-**This extension does not collect, store, transmit, or share any personal data.** Specifically:
+**This extension does not collect, transmit, or share any personal data.** What it saves stays on your device, and can include personal details such as a user name in a folder path (see [Local Data](#local-data)). Specifically:
 
 - **No telemetry** — No usage data, analytics, or crash reports are collected
 - **No network requests of its own** — The extension only uses the network when you ask it to, through other programs (see [Network use](#network-use))
 - **No cloud storage** — All settings are stored locally on your device
-- **No personal information** — No names, email addresses, or identifiers are gathered
+- **No personal information gathered** — It doesn't ask for or look up names, email addresses, or identifiers
 
 ### Network Use
 

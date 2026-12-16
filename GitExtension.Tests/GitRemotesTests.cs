@@ -60,6 +60,22 @@ public class GitRemotesTests
         Assert.Equal([("origin", "https://github.com/me/my repo.git")], GitRemotes.RemoteUrls(config));
     }
 
+    [Fact]
+    public void Reads_the_older_dotted_section_style_as_git_does()
+    {
+        // Git lowercases these names
+        const string config = """
+            [core]
+                bare = false
+            [remote.Origin]
+                url = https://github.com/me/repo.git
+            [branch.main]
+                url = https://example.com/not-a-remote.git
+            """;
+
+        Assert.Equal([("origin", "https://github.com/me/repo.git")], GitRemotes.RemoteUrls(config));
+    }
+
     [Theory]
     [InlineData("https://github.com/owner/repo.git", "https://github.com/owner/repo", "GitHub")]
     [InlineData("https://github.com/owner/repo", "https://github.com/owner/repo", "GitHub")]

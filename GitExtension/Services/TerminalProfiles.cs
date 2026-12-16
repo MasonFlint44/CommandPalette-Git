@@ -54,12 +54,23 @@ internal static partial class TerminalProfiles
     private static readonly Guid TerminalProfileNamespace = new("2BDE4A90-D05F-401C-9492-E40884EAD1D8");
 
     // Tests point this at their own settings file
-    internal static string SettingsPath { get; set; } = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        "Packages",
-        "Microsoft.WindowsTerminal_8wekyb3d8bbwe",
-        "LocalState",
-        "settings.json");
+    internal static string SettingsPath { get; set; } =
+        FindSettingsPath(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData));
+
+    /// <summary>
+    /// The settings file of the installed Windows Terminal: the regular one, which
+    /// <see cref="TerminalLauncher"/> tries first, else Preview, else an unpackaged install.
+    /// </summary>
+    internal static string FindSettingsPath(string localAppData)
+    {
+        string[] paths =
+        [
+            Path.Combine(localAppData, "Packages", "Microsoft.WindowsTerminal_8wekyb3d8bbwe", "LocalState", "settings.json"),
+            Path.Combine(localAppData, "Packages", "Microsoft.WindowsTerminalPreview_8wekyb3d8bbwe", "LocalState", "settings.json"),
+            Path.Combine(localAppData, "Microsoft", "Windows Terminal", "settings.json"),
+        ];
+        return paths.FirstOrDefault(File.Exists) ?? paths[0];
+    }
 
     /// <summary>
     /// All profiles in Windows Terminal's settings, hidden ones included, in settings order.
