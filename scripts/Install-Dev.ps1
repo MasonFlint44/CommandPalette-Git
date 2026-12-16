@@ -36,7 +36,7 @@ if ($devMode.AllowDevelopmentWithoutDevLicense -ne 1) {
 # An installed build runs from the build folder, so stop it before building over it. Only this
 # package's process is stopped, not other installs such as the Store version of the original.
 $installed = Get-AppxPackage $packageName
-if ($installed) {
+if ($installed.InstallLocation) {
     Get-Process GitExtension -ErrorAction SilentlyContinue |
         Where-Object { $_.Path -and $_.Path.StartsWith($installed.InstallLocation, [StringComparison]::OrdinalIgnoreCase) } |
         Stop-Process -Force
@@ -54,6 +54,12 @@ $manifest = Get-ChildItem "$project\bin\$Platform\Debug\*\$runtime\AppxManifest.
     Select-Object -First 1
 if (-not $manifest) {
     throw "No AppxManifest.xml in the build output for $Platform."
+}
+
+# Registering the version that's already installed succeeds but keeps running it from its old
+# folder, such as a release's, so remove that registration first
+if ($installed -and $installed.InstallLocation -ne $manifest.DirectoryName) {
+    Remove-AppxPackage $installed.PackageFullName -PreserveApplicationData
 }
 
 Add-AppxPackage -Register $manifest.FullName -ForceApplicationShutdown

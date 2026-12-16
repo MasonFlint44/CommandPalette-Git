@@ -12,7 +12,7 @@
 
     <AppxPackageIdentityName>MasonFlint44.CommandPaletteGit</AppxPackageIdentityName>
     <AppxPackagePublisher>CN=MasonFlint44</AppxPackagePublisher>
-    <AppxPackageVersion>0.2.1.0</AppxPackageVersion>
+    <AppxPackageVersion>0.2.2.0</AppxPackageVersion>
 
     <EnableMsixTooling>true</EnableMsixTooling>
     <Nullable>enable</Nullable>
