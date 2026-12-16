@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.2 — 2026-12-15
+
+- Fixed the install script breaking the extension when it reinstalled the version you already
+  have. If the extension disappeared from Command Palette after that, running the script again
+  brings it back, with your settings.
+
 ## 0.2.1 — 2026-12-15
 
 - Each setting has a title, with a shorter explanation under it.

@@ -11,7 +11,7 @@
   <Identity
     Name="MasonFlint44.CommandPaletteGit"
     Publisher="CN=MasonFlint44"
-    Version="0.2.1.0" />
+    Version="0.2.2.0" />
 
   <Properties>
     <DisplayName>Git repositories for Command Palette (fork)</DisplayName>

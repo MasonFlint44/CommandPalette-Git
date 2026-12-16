@@ -63,7 +63,22 @@ if (-not $Zip) {
 $folder = Join-Path $installRoot ([guid]::NewGuid().ToString('N').Substring(0, 8))
 try {
     Expand-Archive -LiteralPath $Zip $folder
-    Add-AppxPackage -Register (Join-Path $folder 'AppxManifest.xml') -ForceApplicationShutdown -ForceUpdateFromAnyVersion
+    $manifest = Join-Path $folder 'AppxManifest.xml'
+
+    # Registering the version that's already installed succeeds but keeps running it from its old
+    # folder, so remove that registration first
+    $installed = Get-AppxPackage $packageName
+    if ($installed -and $installed.Version -eq ([xml](Get-Content -LiteralPath $manifest -Raw)).Package.Identity.Version) {
+        Remove-AppxPackage $installed.PackageFullName -PreserveApplicationData
+    }
+
+    Add-AppxPackage -Register $manifest -ForceApplicationShutdown -ForceUpdateFromAnyVersion
+
+    # The old folders are deleted below, so be sure the package doesn't still run from one
+    $location = (Get-AppxPackage $packageName).InstallLocation
+    if (-not $location -or (Split-Path $location -Leaf) -ne (Split-Path $folder -Leaf)) {
+        throw "Windows didn't switch $packageName to the new install in $folder. Uninstall it in Settings > Apps, then run this again."
+    }
 }
 catch {
     Remove-Item $folder -Recurse -Force -ErrorAction SilentlyContinue
